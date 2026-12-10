@@ -14,9 +14,11 @@ from .graficas import Graficas
 from .panel_calibracion import PanelCalibracion
 from .panel_control import PanelControl
 from .panel_manual import PanelManual
+from .panel_movimiento import PanelMovimiento
 from .panel_parametros import PanelParametros
 from .protocolo import interpretar
 from .registro import Registro
+from .vista_brazo import VistaBrazo
 
 FIRMWARE = 'BRAZO_2GDL'
 TELEMETRIA_HZ = 20
@@ -70,12 +72,14 @@ class Ventana(QMainWindow):
         # actualizar_parametros(p), habilitar(listo, modo) y detener(avisar).
         self.manual = PanelManual(self.enviar)
         self.control = PanelControl(self.enviar)
+        self.movimiento = PanelMovimiento(self.enviar)
         self.calibracion = PanelCalibracion(self.enviar)
-        self.mandos = [self.manual, self.control, self.calibracion]
+        self.mandos = [self.manual, self.control, self.movimiento, self.calibracion]
         self.ajustes = PanelParametros(self.enviar)
         self.paneles = QTabWidget()
         self.paneles.addTab(self.manual, 'Manual')
         self.paneles.addTab(self.control, 'Control')
+        self.paneles.addTab(self.movimiento, 'Movimiento')
         self.paneles.addTab(self.calibracion, 'Calibración')
         self.paneles.addTab(self.ajustes, 'Parámetros')
         self.paneles.currentChanged.connect(lambda _: self._soltar())
@@ -95,9 +99,14 @@ class Ventana(QMainWindow):
         izquierda.addWidget(abajo)
         izquierda.setSizes([520, 220])
         self.graficas = Graficas()
+        self.vista = VistaBrazo()
+        self.vista.clic.connect(self.movimiento.clic_en_vista)
+        derecha = QTabWidget()
+        derecha.addTab(self.graficas, 'Gráficas')
+        derecha.addTab(self.vista, 'Vista del brazo')
         cuerpo = QSplitter(Qt.Horizontal)
         cuerpo.addWidget(izquierda)
-        cuerpo.addWidget(self.graficas)
+        cuerpo.addWidget(derecha)
         cuerpo.setSizes([480, 770])
 
         central = QWidget()
@@ -127,8 +136,10 @@ class Ventana(QMainWindow):
             for panel in self.mandos:
                 panel.actualizar(muestra)
             self.graficas.agregar(muestra)
+            self.vista.actualizar(muestra)
             self.registro.agregar(muestra)
             return
+        self.movimiento.mensaje(mensaje)
         if mensaje.tipo == 'CAMPOS':
             self.campos = mensaje.datos
         elif mensaje.tipo == 'ID':
@@ -139,12 +150,14 @@ class Ventana(QMainWindow):
             self.ajustes.actualizar_parametro(nombre, valor, minimo, maximo)
             for panel in self.mandos:
                 panel.actualizar_parametros(self.parametros)
+            self.vista.actualizar_parametros(self.parametros)
             return
         if linea.startswith('T,') or linea in SILENCIOSAS:
             return
         self._mostrar(linea, mensaje.tipo)
 
     def paro(self):
+        self.movimiento.cancelar_programa()
         self._soltar(avisar=False)
         self.enviar('PARO')
 
@@ -202,6 +215,7 @@ class Ventana(QMainWindow):
         self._mostrar(f'Puerto cerrado: {motivo}', 'EVENTO')
 
     def _conexion_perdida(self, motivo):
+        self.movimiento.cancelar_programa()
         self._soltar(avisar=False)
         self._desconectar(motivo)
 

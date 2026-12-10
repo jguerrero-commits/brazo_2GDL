@@ -2,11 +2,13 @@
 
 #include <Arduino.h>
 
+#include "cinematica.h"
 #include "config.h"
 #include "derivada.h"
 #include "hardware.h"
 #include "parametros.h"
 #include "pid.h"
+#include "trayectoria.h"
 
 namespace {
 
@@ -32,7 +34,11 @@ struct Orden {
   uint32_t inicio_etapa = 0;
   float q1_ref = 0;          // [°]
   float q2_ref = NAN;        // [°]; NAN = el servo no tiene mando
+  float w1_ref = 0;          // [rad/s]
   bool reiniciar_pid = false;
+  Trayectoria trayectoria;
+  bool moviendo = false;     // hay una trayectoria en curso
+  uint32_t inicio_mov = 0;
 };
 
 // Eventos detectados durante un ciclo; se envían al terminar.
@@ -138,6 +144,24 @@ void cicloHome(uint32_t ahora, bool home, Avisos& avisos) {
   if (ahora - orden.inicio_etapa > HOME_MAX_MS) entrarEnFalla(avisos, Evento::HOME_TIEMPO);
 }
 
+// Avanza la referencia por la trayectoria en curso.
+void seguirTrayectoria(uint32_t ahora, Avisos& avisos) {
+  const float t = (ahora - orden.inicio_mov) / 1000.0f;
+  Referencia r;
+  if (!orden.trayectoria.evaluar(t, r)) {
+    entrarEnFalla(avisos, Evento::TRAYECTORIA);
+    return;
+  }
+  orden.q1_ref = r.q.q1 * GRADOS_POR_RAD;
+  orden.w1_ref = r.dq.q1;
+  if (!isnan(orden.q2_ref)) orden.q2_ref = r.q.q2 * GRADOS_POR_RAD;
+  if (t >= orden.trayectoria.duracion()) {
+    orden.moviendo = false;
+    orden.w1_ref = 0;
+    avisos.agregar(Evento::FIN_MOV);
+  }
+}
+
 // Posición: PID de la base en voltios; el codo recibe su ángulo por la calibración.
 void cicloPosicion(uint32_t ahora, float q1, float w1, Avisos& avisos) {
   if (orden.reiniciar_pid) {
@@ -145,13 +169,14 @@ void cicloPosicion(uint32_t ahora, float q1, float w1, Avisos& avisos) {
     inicioAlejamiento = ahora;
     orden.reiniciar_pid = false;
   }
+  if (orden.moviendo) seguirTrayectoria(ahora, avisos);
   pid.kp = par.kp;
   pid.ki = par.ki;
   pid.kd = par.kd;
   pid.salida_max = par.v_fuente * par.pwm_max / 100;
 
   const float e = (orden.q1_ref - q1) / GRADOS_POR_RAD;  // [rad]
-  const float v = pid.actualizar(e, -w1, DT);             // [V]
+  const float v = pid.actualizar(e, orden.w1_ref - w1, DT);  // [V]
   orden.pwm = 100 * v / par.v_fuente;
   orden.servo_us = isnan(orden.q2_ref)
                        ? 0
@@ -183,7 +208,68 @@ void reglasComunes(uint32_t ahora, int32_t cuentas, Avisos& avisos) {
     detenerMotor(ahora);
     orden.servo_us = 0;
     orden.lazo = Lazo::MANUAL;
+    orden.moviendo = false;
   }
+}
+
+// --- Trayectorias ---
+
+// Condiciones para empezar un movimiento (con el candado tomado).
+const char* puedeMover() {
+  if (orden.falla) return "brazo en falla: envia PARO";
+  if (!orden.cero) return "falta el cero: envia G28";
+  if (orden.moviendo) return "hay un movimiento en curso";
+  if (orden.lazo == Lazo::HOME || (orden.lazo == Lazo::MANUAL && orden.pwm != 0)) {
+    return "deten el brazo antes";
+  }
+  return nullptr;
+}
+
+// Punto de partida [°]: la referencia vigente o, fuera de POSICION, lo medido.
+// q2 queda en NAN si el servo no está calibrado (con el candado tomado).
+void partida(float& q1, float& q2) {
+  const bool enPosicion = orden.lazo == Lazo::POSICION;
+  q1 = enPosicion ? orden.q1_ref : estado.q1;
+  q2 = enPosicion && !isnan(orden.q2_ref) ? orden.q2_ref : estado.q2;
+}
+
+// Revisa la trayectoria en puntos repartidos: alcance, límites y velocidad articular.
+const char* validar(const Trayectoria& t, bool con_codo) {
+  constexpr int MUESTRAS = 50;
+  Referencia r, anterior = {};
+  for (int k = 0; k <= MUESTRAS; k++) {
+    if (!t.evaluar(t.duracion() * k / MUESTRAS, r)) return "la recta sale del alcance del brazo";
+    const float q1 = r.q.q1 * GRADOS_POR_RAD, q2 = r.q.q2 * GRADOS_POR_RAD;
+    if (q1 < par.q1_min || q1 > par.q1_max) return "pasa fuera de q1_min..q1_max";
+    if (con_codo && !q2Alcanzable(q2)) return "pasa fuera del alcance del servo";
+    if (fabsf(r.dq.q1) * GRADOS_POR_RAD > 1.05f * par.v1_max ||
+        (con_codo && fabsf(r.dq.q2) * GRADOS_POR_RAD > 1.05f * par.v2_max)) {
+      return "exige demasiada velocidad articular: baja F o alejate de las singularidades";
+    }
+    if (k > 0 && fabsf(r.q.q1 - anterior.q.q1) > 0.5f) return "pasa demasiado cerca de la base";
+    anterior = r;
+  }
+  return nullptr;
+}
+
+// Arranca una trayectoria ya validada, si mientras tanto nada lo impidió.
+// q2_inicio = NAN: el codo no recibe mando.
+const char* comenzar(const Trayectoria& t, float q1_inicio, float q2_inicio) {
+  portENTER_CRITICAL(&candado);
+  const char* error = puedeMover();
+  if (!error) {
+    if (orden.lazo != Lazo::POSICION) {
+      orden.lazo = Lazo::POSICION;
+      orden.reiniciar_pid = true;
+    }
+    orden.trayectoria = t;
+    orden.moviendo = true;
+    orden.inicio_mov = millis();
+    orden.q1_ref = q1_inicio;
+    orden.q2_ref = q2_inicio;
+  }
+  portEXIT_CRITICAL(&candado);
+  return error;
 }
 
 void tareaControl(void*) {
@@ -225,7 +311,7 @@ void tareaControl(void*) {
     const int servo = orden.servo_us;
     estado = {ahora, cuentas, q1, enPosicion ? orden.q1_ref : NAN, w1 * GRADOS_POR_RAD, q2,
               enPosicion ? orden.q2_ref : NAN, int(lroundf(pot)), home, orden.cero, pwm, servo,
-              modoActual()};
+              orden.moviendo, modoActual()};
     portEXIT_CRITICAL(&candado);
 
     // 3. Actuadores y avisos (fuera del candado).
@@ -331,13 +417,15 @@ const char* control_home() {
   portENTER_CRITICAL(&candado);
   if (orden.falla) {
     error = "brazo en falla: envia PARO";
-  } else if (orden.lazo != Lazo::MANUAL || orden.pwm != 0) {
-    error = "deten el brazo (PARO) antes del home";
+  } else if (orden.lazo == Lazo::HOME || orden.moviendo ||
+             (orden.lazo == Lazo::MANUAL && orden.pwm != 0)) {
+    error = "deten el brazo antes del home";
   } else {
     orden.lazo = Lazo::HOME;
     orden.etapa = estado.home ? EtapaHome::SALIR : EtapaHome::BUSCAR;
     orden.inicio_etapa = ahora;
     orden.servo_us = 0;
+    orden.q2_ref = NAN;
   }
   portEXIT_CRITICAL(&candado);
   return error;
@@ -352,6 +440,8 @@ const char* control_posicion(float q1, float q2) {
     error = "falta el cero: envia G28";
   } else if (orden.lazo == Lazo::HOME || (orden.lazo == Lazo::MANUAL && orden.pwm != 0)) {
     error = "deten el brazo antes";
+  } else if (orden.moviendo) {
+    error = "hay un movimiento en curso";
   } else if (q1 < par.q1_min || q1 > par.q1_max) {
     error = "q1 fuera de q1_min..q1_max";
   } else if (!isnan(q2) && !q2Alcanzable(q2)) {
@@ -363,10 +453,67 @@ const char* control_posicion(float q1, float q2) {
       orden.q2_ref = NAN;
     }
     orden.q1_ref = q1;
+    orden.w1_ref = 0;
     if (!isnan(q2)) orden.q2_ref = q2;
   }
   portEXIT_CRITICAL(&candado);
   return error;
+}
+
+const char* control_mover_articular(float q1_fin, float q2_fin) {
+  float q1, q2;
+  portENTER_CRITICAL(&candado);
+  const char* error = puedeMover();
+  partida(q1, q2);
+  portEXIT_CRITICAL(&candado);
+  if (error) return error;
+
+  if (isnan(q1_fin)) q1_fin = q1;
+  if (isnan(q2_fin)) q2_fin = q2;
+  const bool con_codo = !isnan(q2_fin);  // sin calibrar, solo se mueve la base
+  if (q1_fin < par.q1_min || q1_fin > par.q1_max) return "q1 fuera de q1_min..q1_max";
+  if (con_codo && !q2Alcanzable(q2_fin)) {
+    return par.servo.valida() ? "q2 fuera del alcance del servo" : "falta calibrar el servo";
+  }
+  const float r = 1 / GRADOS_POR_RAD;
+  Trayectoria t;
+  t.articular({q1 * r, con_codo ? q2 * r : 0}, {q1_fin * r, con_codo ? q2_fin * r : 0},
+              {par.v1_max * r, par.v2_max * r}, {par.a1_max * r, par.a2_max * r});
+  return comenzar(t, q1, con_codo ? q2 : NAN);
+}
+
+const char* control_mover_xy(float x, float y, float f, bool recta) {
+  float q1, q2;
+  portENTER_CRITICAL(&candado);
+  const char* error = puedeMover();
+  partida(q1, q2);
+  portEXIT_CRITICAL(&candado);
+  if (error) return error;
+  if (isnan(q2)) return "falta calibrar el servo";
+
+  const float r = 1 / GRADOS_POR_RAD;
+  const Cinematica cin = {par.L1, par.L2};
+  const int codo = signo(par.codo);
+  const Articular qa = {q1 * r, q2 * r};
+  const Punto pa = cin.directa(qa);
+  const Punto pb = {isnan(x) ? pa.x : x / 1000, isnan(y) ? pa.y : y / 1000};
+  Articular qb;
+  if (!cin.inversa(pb, codo, qb)) return "punto fuera del alcance del brazo";
+  qb.q1 = qa.q1 + remainderf(qb.q1 - qa.q1, 2 * (float)PI);  // la vuelta más cercana
+
+  Trayectoria t;
+  if (recta) {
+    // La recta empieza donde está el brazo: el codo debe estar en la rama elegida.
+    Articular qa_rama;
+    if (!cin.inversa(pa, codo, qa_rama) || fabsf(qa_rama.q2 - qa.q2) > 2 * r) {
+      return "el codo esta en la otra rama: cambia el parametro codo";
+    }
+    t.lineal(cin, codo, pa, pb, f / 60000, par.a_xy / 1000, qa.q1);
+  } else {
+    t.articular(qa, qb, {par.v1_max * r, par.v2_max * r}, {par.a1_max * r, par.a2_max * r});
+  }
+  error = validar(t, true);
+  return error ? error : comenzar(t, q1, q2);
 }
 
 const char* control_calibrar(char punto, float q2) {
@@ -398,6 +545,7 @@ void control_paro() {
   orden.lazo = Lazo::MANUAL;
   orden.falla = false;
   orden.q2_ref = NAN;
+  orden.moviendo = false;
   portEXIT_CRITICAL(&candado);
 }
 
@@ -424,6 +572,8 @@ const char* texto(Evento e) {
     case Evento::SENTIDO:
       return "SENTIDO el motor se aleja de la referencia: revisar sentido_motor y "
              "sentido_encoder; brazo en falla";
+    case Evento::FIN_MOV: return "FIN_MOV movimiento terminado";
+    case Evento::TRAYECTORIA: return "TRAYECTORIA la referencia salio del alcance; brazo en falla";
   }
   return "?";
 }

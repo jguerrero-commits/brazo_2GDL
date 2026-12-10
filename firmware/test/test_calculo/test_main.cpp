@@ -1,9 +1,14 @@
 // Pruebas de lib/calculo en la PC: pio test -e pruebas
+#include <math.h>
 #include <unity.h>
 
+#include "cinematica.h"
 #include "derivada.h"
 #include "pid.h"
 #include "servo.h"
+#include "trayectoria.h"
+
+constexpr float GRADOS = 180.0f / (float)M_PI;
 
 void setUp() {}
 void tearDown() {}
@@ -67,8 +72,121 @@ void test_calibracion_sin_puntos_no_es_valida() {
   TEST_ASSERT_FALSE(c.valida());
 }
 
+// --- Cinemática ---
+
+const Cinematica brazo = {0.30, 0.25};  // brazo de la práctica 11
+
+void test_inversa_deshace_directa() {
+  const Articular q = {0.3, 1.2};
+  Articular r;
+  TEST_ASSERT_TRUE(brazo.inversa(brazo.directa(q), +1, r));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, q.q1, r.q1);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, q.q2, r.q2);
+}
+
+void test_inversa_fuera_de_alcance() {
+  Articular r;
+  TEST_ASSERT_FALSE(brazo.inversa({0.6, 0}, +1, r));
+}
+
+void test_velocidad_con_diferencias_finitas() {
+  const Articular q = {0.4, 1.0}, dq = {0.7, -0.3};
+  const float h = 1e-3;
+  const Punto p0 = brazo.directa(q);
+  const Punto p1 = brazo.directa({q.q1 + dq.q1 * h, q.q2 + dq.q2 * h});
+  Articular r;
+  TEST_ASSERT_TRUE(brazo.velocidad(q, {(p1.x - p0.x) / h, (p1.y - p0.y) / h}, r));
+  TEST_ASSERT_FLOAT_WITHIN(5e-3, dq.q1, r.q1);
+  TEST_ASSERT_FLOAT_WITHIN(5e-3, dq.q2, r.q2);
+}
+
+void test_aceleracion_con_diferencias_finitas() {
+  // q(t) = q0 + w t + a t²/2; p̈(0) por diferencias centrales.
+  const Articular q0 = {0.4, 1.0}, w = {0.7, -0.3}, a = {1.5, 2.0};
+  const float h = 1e-2;
+  auto p = [&](float t) {
+    return brazo.directa({q0.q1 + w.q1 * t + a.q1 * t * t / 2, q0.q2 + w.q2 * t + a.q2 * t * t / 2});
+  };
+  const Punto pm = p(-h), pc = p(0), pp = p(h);
+  const Punto ddp = {(pp.x - 2 * pc.x + pm.x) / (h * h), (pp.y - 2 * pc.y + pm.y) / (h * h)};
+  Articular r;
+  TEST_ASSERT_TRUE(brazo.aceleracion(q0, w, ddp, r));
+  TEST_ASSERT_FLOAT_WITHIN(0.05, a.q1, r.q1);
+  TEST_ASSERT_FLOAT_WITHIN(0.05, a.q2, r.q2);
+}
+
+void test_singular_brazo_extendido() {
+  Articular r;
+  TEST_ASSERT_FALSE(brazo.velocidad({0.2, 0}, {0.1, 0.1}, r));
+}
+
+// --- Trayectorias ---
+
+void test_perfil_trapezoidal_practica11() {
+  PerfilTrapezoidal p;
+  p.planear(0.5, 0.6, 1.5);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.4, p.ta);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 1.23333, p.T);
+  float s, ds, dds;
+  p.evaluar(p.T / 2, s, ds, dds);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.25, s);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.6, ds);
+  p.evaluar(10, s, ds, dds);
+  TEST_ASSERT_EQUAL_FLOAT(0.5, s);
+  TEST_ASSERT_EQUAL_FLOAT(0, ds);
+}
+
+void test_perfil_triangular() {
+  PerfilTrapezoidal p;
+  p.planear(0.1, 0.6, 1.5);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, sqrtf(0.1 / 1.5), p.ta);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0, p.tc);
+  TEST_ASSERT_TRUE(p.vmax < 0.6);
+}
+
+void test_articular_sincroniza_y_respeta_limites() {
+  Trayectoria t;
+  t.articular({0, 0}, {1, 0.5}, {1, 1}, {2, 2});
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 1.5, t.duracion());  // la base manda: v = 1, a = 2
+  Referencia r;
+  t.evaluar(t.duracion() / 2, r);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 1.0, r.dq.q1);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.5, r.dq.q2);  // codo a la mitad de su límite
+  t.evaluar(t.duracion(), r);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 1.0, r.q.q1);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.5, r.q.q2);
+}
+
+void test_recta_practica11() {
+  // Parte F de la práctica 11: en T/2, q = (3.93°, 109.47°) y q̇ = (1.842, 0.085) rad/s.
+  Trayectoria t;
+  t.lineal(brazo, +1, {0.40, 0.10}, {0.0, 0.40}, 0.6, 1.5, 0);
+  Referencia r;
+  TEST_ASSERT_TRUE(t.evaluar(t.duracion() / 2, r));
+  TEST_ASSERT_FLOAT_WITHIN(0.02, 3.93, r.q.q1 * GRADOS);
+  TEST_ASSERT_FLOAT_WITHIN(0.02, 109.47, r.q.q2 * GRADOS);
+  TEST_ASSERT_FLOAT_WITHIN(2e-3, 1.842, r.dq.q1);
+  TEST_ASSERT_FLOAT_WITHIN(2e-3, 0.085, r.dq.q2);
+  // Con rapidez constante en XY, q̈ no es cero: debe coincidir con la derivada de q̇.
+  Referencia antes, despues;
+  const float h = 1e-3;
+  t.evaluar(t.duracion() / 2 - h, antes);
+  t.evaluar(t.duracion() / 2 + h, despues);
+  TEST_ASSERT_FLOAT_WITHIN(0.05, (despues.dq.q1 - antes.dq.q1) / (2 * h), r.ddq.q1);
+  TEST_ASSERT_FLOAT_WITHIN(0.05, (despues.dq.q2 - antes.dq.q2) / (2 * h), r.ddq.q2);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_inversa_deshace_directa);
+  RUN_TEST(test_inversa_fuera_de_alcance);
+  RUN_TEST(test_velocidad_con_diferencias_finitas);
+  RUN_TEST(test_aceleracion_con_diferencias_finitas);
+  RUN_TEST(test_singular_brazo_extendido);
+  RUN_TEST(test_perfil_trapezoidal_practica11);
+  RUN_TEST(test_perfil_triangular);
+  RUN_TEST(test_articular_sincroniza_y_respeta_limites);
+  RUN_TEST(test_recta_practica11);
   RUN_TEST(test_pid_proporcional_y_derivativo);
   RUN_TEST(test_pid_satura);
   RUN_TEST(test_pid_antiwindup);

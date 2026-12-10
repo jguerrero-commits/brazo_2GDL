@@ -42,13 +42,63 @@ void responder(const char* orden, const char* error) {
 
 // Nombres de las columnas de la línea T, en el mismo orden que enviarEstado().
 const char* const CAMPOS =
-    "CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,modo";
+    "CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,mov,modo";
 
 void enviarEstado() {
   const Estado e = control_estado();
-  Serial.printf("T,%lu,%ld,%.2f,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%.1f,%d,%s\n", (unsigned long)e.ms,
-                (long)e.cuentas, e.q1, e.q1_ref, e.w1, e.q2, e.q2_ref, e.pot_mV, e.home, e.cero,
-                e.pwm, e.servo_us, texto(e.modo));
+  Serial.printf("T,%lu,%ld,%.2f,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%.1f,%d,%d,%s\n",
+                (unsigned long)e.ms, (long)e.cuentas, e.q1, e.q1_ref, e.w1, e.q2, e.q2_ref,
+                e.pot_mV, e.home, e.cero, e.pwm, e.servo_us, e.mov, texto(e.modo));
+}
+
+// --- Código G ---
+
+float avance = NAN;  // F de G1, se conserva entre órdenes [mm/min]; NAN = f_defecto
+
+// Palabras de una línea de código G, como X120 o F1500.
+struct Palabras {
+  float valor[26];
+  bool hay[26] = {};
+  bool tiene(char letra) const { return hay[letra - 'A']; }
+  float operator[](char letra) const { return tiene(letra) ? valor[letra - 'A'] : NAN; }
+};
+
+// false si alguna palabra no está en 'permitidas', está repetida o mal escrita.
+bool leerPalabras(const char* const* args, int n, const char* permitidas, Palabras& p) {
+  for (int i = 0; i < n; i++) {
+    const char letra = toupper(args[i][0]);
+    if (letra < 'A' || letra > 'Z' || !strchr(permitidas, letra) || p.tiene(letra)) return false;
+    if (!aReal(args[i] + 1, p.valor[letra - 'A'])) return false;
+    p.hay[letra - 'A'] = true;
+  }
+  return true;
+}
+
+// G28: home. G0 A B: articular [°]. G0 X Y: a un punto con interpolación
+// articular. G1 X Y F: recta [mm, mm/min]. Un eje omitido conserva su valor.
+bool ejecutarG(const char* orden, const char* const* args, int n) {
+  long g;
+  Palabras p;
+  if (!aEntero(orden + 1, 0, 99, g)) return false;
+  if (g == 28 && n == 0) {
+    responder(orden, control_home());
+  } else if (g == 0 && n > 0 && leerPalabras(args, n, "ABXY", p)) {
+    const bool articular = p.tiene('A') || p.tiene('B');
+    if (articular && (p.tiene('X') || p.tiene('Y'))) responder(orden, "no mezcles A B con X Y");
+    else if (articular) responder(orden, control_mover_articular(p['A'], p['B']));
+    else responder(orden, control_mover_xy(p['X'], p['Y'], NAN, false));
+  } else if (g == 1 && n > 0 && leerPalabras(args, n, "XYF", p)) {
+    if (p.tiene('F') && !(p['F'] > 0)) {
+      responder(orden, "F debe ser positiva");
+      return true;
+    }
+    if (p.tiene('F')) avance = p['F'];
+    if (!p.tiene('X') && !p.tiene('Y')) responder(orden, nullptr);  // solo cambia F
+    else responder(orden, control_mover_xy(p['X'], p['Y'], isnan(avance) ? par.f_defecto : avance, true));
+  } else {
+    return false;
+  }
+  return true;
 }
 
 // Ejecuta una orden con hasta dos argumentos. false = orden no válida.
@@ -72,8 +122,6 @@ bool ejecutar(const char* orden, const char* a1, const char* a2) {
     responder(orden, control_servo(n, ms));
   } else if (!strcmp(orden, "CERO") && !a1) {
     responder(orden, control_cero());
-  } else if (!strcmp(orden, "G28") && !a1) {
-    responder(orden, control_home());
   } else if (!strcmp(orden, "POS") && aReal(a1, x) && (!a2 || aReal(a2, y))) {
     responder(orden, control_posicion(x, y));  // sin q2, el codo no cambia
   } else if (!strcmp(orden, "CAL") && a1 && (!strcasecmp(a1, "A") || !strcasecmp(a1, "B")) &&
@@ -96,14 +144,20 @@ bool ejecutar(const char* orden, const char* a1, const char* a2) {
 }
 
 void procesar(char* linea) {
+  constexpr int MAX_ARGUMENTOS = 4;  // G1 X Y F
   char* orden = strtok(linea, " ");
   if (!orden) return;
-  const char* a1 = strtok(nullptr, " ");
-  const char* a2 = strtok(nullptr, " ");
-  const bool sobran = strtok(nullptr, " ") != nullptr;
+  const char* args[MAX_ARGUMENTOS + 1] = {};
+  int n = 0;
+  while (n <= MAX_ARGUMENTOS && (args[n] = strtok(nullptr, " ")) != nullptr) n++;
   for (char* c = orden; *c; c++) *c = toupper(*c);
 
-  if (sobran || !ejecutar(orden, a1, a2)) {
+  // Código G: una G seguida de un número (GUARDAR no lo es).
+  const bool codigoG = orden[0] == 'G' && isdigit(orden[1]);
+  bool valida = false;
+  if (codigoG && n <= MAX_ARGUMENTOS) valida = ejecutarG(orden, args, n);
+  else if (!codigoG && n <= 2) valida = ejecutar(orden, args[0], args[1]);
+  if (!valida) {
     // Orden desconocida o mal escrita: por seguridad se apaga todo.
     control_paro();
     Serial.printf("ERROR orden no valida: %s (salidas apagadas)\n", orden);

@@ -19,6 +19,12 @@ struct Parametros {
   float home_sentido;          // +1 o -1: sentido en que se busca el home
   float home_pwm;              // PWM durante la búsqueda del home [%]
   CalibracionServo servo;      // dos puntos medidos del codo
+  // Trayectorias.
+  float v1_max, a1_max;        // base [°/s], [°/s²]
+  float v2_max, a2_max;        // codo [°/s], [°/s²]
+  float f_defecto;             // rapidez de G1 si no se indica F [mm/min]
+  float a_xy;                  // aceleración sobre la recta de G1 [mm/s²]
+  float codo;                  // +1 o -1: rama de la cinemática inversa (signo de q2)
 };
 
 extern Parametros par;

@@ -46,6 +46,13 @@ const Definicion tabla[] = {
     {"cal_q_b", &par.servo.q_b, 0, -180, 180},
     {"cal_us_b", &par.servo.us_b, 1500, 1000, 2000},
     {"cal_mv_b", &par.servo.mv_b, 0, 0, 3300},
+    {"v1_max", &par.v1_max, 90, 1, 720},
+    {"a1_max", &par.a1_max, 180, 1, 5000},
+    {"v2_max", &par.v2_max, 60, 1, 720},
+    {"a2_max", &par.a2_max, 120, 1, 5000},
+    {"f_defecto", &par.f_defecto, 1200, 1, 30000},
+    {"a_xy", &par.a_xy, 100, 1, 10000},
+    {"codo", &par.codo, 1, -1, 1, true},
 };
 
 bool coherentes() { return par.q1_min < par.q1_max && par.servo_min < par.servo_max; }

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from interfaz.ventana import Ventana
 
-CAMPOS = 'CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,modo'
+CAMPOS = 'CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,mov,modo'
 PARAMETROS = {'pwm_max': 80, 'servo_min': 1400, 'servo_max': 1600, 'q1_min': -90,
               'q1_max': 90, 'kp': 30, 'ki': 0, 'kd': 0.5,
               'cal_q_a': 0, 'cal_us_a': 1500, 'cal_mv_a': 1000,
@@ -28,8 +28,8 @@ def ventana():
 def test_procesa_lineas_del_firmware(ventana):
     lineas = ['ID BRAZO_2GDL 0.1.0', CAMPOS]
     lineas += [f'PAR {n} {v:g} [-1000, 3300]' for n, v in PARAMETROS.items()]
-    lineas += ['T,1000,10,5.75,nan,0.0,nan,nan,1600,0,0,0.0,0,APAGADO',
-               'T,1050,12,6.90,10.00,30.5,45.0,45.0,1500,1,1,40.0,1600,POSICION',
+    lineas += ['T,1000,10,5.75,nan,0.0,nan,nan,1600,0,0,0.0,0,0,APAGADO',
+               'T,1050,12,6.90,10.00,30.5,45.0,45.0,1500,1,1,40.0,1600,1,POSICION',
                'EVENTO HOME_OK cero fijado en el home',
                'ERROR POS: q1 fuera de q1_min..q1_max']
     for linea in lineas:
@@ -47,6 +47,19 @@ def test_procesa_lineas_del_firmware(ventana):
     assert ventana.calibracion.valida.text() == 'válida'
     assert ventana.ajustes.tabla.rowCount() == len(PARAMETROS)
     assert len(ventana.graficas.t) == 2
+    assert len(ventana.vista.puntos_rastro) == 1        # la primera muestra no tiene q2
+
+
+def test_programa_avanza_con_los_mensajes(ventana):
+    enviadas = []
+    ventana.movimiento.enviar = lambda orden, mostrar=True: enviadas.append(orden)
+    ventana.movimiento.editor.setPlainText('G0 A10\nG0 A20')
+    ventana.movimiento._ejecutar()
+    for linea in ['OK G0', 'EVENTO FIN_MOV movimiento terminado', 'OK G0']:
+        ventana.recibir(linea)
+    assert enviadas == ['G0 A10', 'G0 A20']
+    ventana.paro()                                       # PARO cancela el programa
+    assert ventana.movimiento.programa is None
 
 
 def test_mandos_manuales_desactivados_en_posicion(ventana):

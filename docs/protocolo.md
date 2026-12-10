@@ -29,7 +29,22 @@ ASCII, sin acentos.
 | Orden | Efecto | Respuesta |
 |---|---|---|
 | `G28` | home automático: busca la pestaña en `home_sentido` y fija el cero (modo `HOME`); al terminar envía `EVENTO HOME_OK` | `OK G28` |
-| `POS <q1> [q2]` | referencia de posición en grados (modo `POSICION`); sin `q2` el codo no cambia. Requiere el cero; `q2` requiere el servo calibrado | `OK POS` |
+| `POS <q1> [q2]` | escalón de referencia en grados (modo `POSICION`), útil para ajustar el PID; sin `q2` el codo no cambia. Requiere el cero; `q2` requiere el servo calibrado | `OK POS` |
+
+### Trayectorias (código G)
+
+| Orden | Efecto | Respuesta |
+|---|---|---|
+| `G0 A<q1> B<q2>` | movimiento articular [°]: las dos articulaciones empiezan y terminan juntas, con perfil trapezoidal y sin pasar `v1_max`, `a1_max`, `v2_max`, `a2_max` | `OK G0` |
+| `G0 X<x> Y<y>` | a un punto [mm] con interpolación articular (camino curvo en XY) | `OK G0` |
+| `G1 X<x> Y<y> [F<f>]` | recta en XY [mm] con rapidez máxima `F` [mm/min] y aceleración `a_xy`; `F` se conserva para los siguientes `G1` (al arrancar vale `f_defecto`). `G1 F<f>` solo cambia la rapidez | `OK G1` |
+
+Un eje omitido conserva su valor actual. Al terminar el movimiento llega
+`EVENTO FIN_MOV`; mientras dura, otro `G0`, `G1` o `POS` se rechaza. Antes de
+aceptar una orden, el firmware revisa 50 puntos de la trayectoria: alcance,
+límites de q1, alcance del servo y velocidad articular (cerca de una
+singularidad, una recta exige velocidades articulares muy grandes y se
+rechaza). `G1` exige que el codo ya esté en la rama del parámetro `codo`.
 
 ### Generales
 
@@ -54,7 +69,7 @@ recibir `PARO`.
 ## Telemetría
 
 ```
-T,ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,modo
+T,ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,mov,modo
 ```
 
 `CAMPOS` devuelve los nombres en el mismo orden. Conviene leer las columnas
@@ -75,6 +90,7 @@ envía como `nan`.
 | `cero` | 1 = el cero ya se fijó y los límites de la base están activos |
 | `pwm` | PWM aplicado a la base [%] |
 | `servo_us` | pulso aplicado al servo [µs]; 0 = sin pulsos |
+| `mov` | 1 = hay una trayectoria (`G0` o `G1`) en curso |
 | `modo` | `APAGADO`, `MANUAL`, `HOME`, `POSICION` o `FALLA` |
 
 ## Eventos
@@ -92,6 +108,8 @@ El ESP32 los envía cuando ocurren, como `EVENTO <código> <descripción>`.
 | `HOME_OK` | el home terminó y el cero quedó fijado | vuelve a `APAGADO` |
 | `HOME_TIEMPO` | una etapa del home tardó más de 15 s | **falla** |
 | `SENTIDO` | en `POSICION`, el motor se aleja de la referencia durante 250 ms (error > 10°) | **falla** |
+| `FIN_MOV` | terminó la trayectoria; el brazo sostiene el punto final | — |
+| `TRAYECTORIA` | la referencia salió del alcance durante el movimiento (no debería ocurrir: se valida antes) | **falla** |
 
 En falla se apagan todas las salidas y se rechazan las órdenes de movimiento
 hasta recibir `PARO`.
@@ -116,6 +134,11 @@ hasta recibir `PARO`.
 | `home_pwm` | 35 | % | PWM durante el home |
 | `cal_q_a`, `cal_us_a`, `cal_mv_a` | 0, 1500, 0 | °, µs, mV | punto A de la calibración del codo (se llenan con `CAL A`) |
 | `cal_q_b`, `cal_us_b`, `cal_mv_b` | 0, 1500, 0 | °, µs, mV | punto B (con `CAL B`) |
+| `v1_max`, `a1_max` | 90, 180 | °/s, °/s² | límites de la base en las trayectorias |
+| `v2_max`, `a2_max` | 60, 120 | °/s, °/s² | límites del codo en las trayectorias |
+| `f_defecto` | 1200 | mm/min | rapidez de `G1` si nunca se indicó `F` |
+| `a_xy` | 100 | mm/s² | aceleración sobre la recta de `G1` |
+| `codo` | 1 | ±1 | rama de la cinemática inversa: +1 con q2 ≥ 0, −1 con q2 ≤ 0 |
 
 Los cambios con `PAR` o `CAL` se pierden al reiniciar si no se envía `GUARDAR`.
 
@@ -138,3 +161,5 @@ voltios, que se convierten a PWM con `v_fuente`. La salida se limita a
    final para quitar el error en estado estacionario.
 5. Calibrar el codo: `SERVO 1460`, medir el ángulo, `CAL A <ángulo>`;
    `SERVO 1540`, medir, `CAL B <ángulo>`; `GUARDAR`. Después, `POS <q1> <q2>`.
+6. Revisar `L1` y `L2` y probar `G0 A.. B..`, luego `G0 X.. Y..` y `G1`
+   dentro de la zona alcanzable que muestra la interfaz.

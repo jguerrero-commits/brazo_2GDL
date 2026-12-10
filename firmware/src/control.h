@@ -6,7 +6,8 @@
 
 enum class Modo : uint8_t { APAGADO, MANUAL, HOME, POSICION, FALLA };
 enum class Evento : uint8_t {
-  TIEMPO_MOTOR, TIEMPO_SERVO, LIMITE, ATASCO, ENCODER, HOME_OK, HOME_TIEMPO, SENTIDO
+  TIEMPO_MOTOR, TIEMPO_SERVO, LIMITE, ATASCO, ENCODER, HOME_OK, HOME_TIEMPO, SENTIDO,
+  FIN_MOV, TRAYECTORIA
 };
 
 struct Estado {
@@ -22,6 +23,7 @@ struct Estado {
   bool cero;        // el cero ya se fijó: límites de la base activos
   float pwm;        // PWM aplicado a la base [%]
   int servo_us;     // pulso aplicado al servo [µs]; 0 = sin pulsos
+  bool mov;         // hay una trayectoria (G0 o G1) en curso
   Modo modo;
 };
 
@@ -35,8 +37,12 @@ const char* control_pwm(float pwm, uint32_t duracion_ms);
 const char* control_servo(int us, uint32_t duracion_ms);
 const char* control_cero();
 const char* control_home();
-const char* control_posicion(float q1, float q2);  // q2 = NAN: el codo no cambia
+const char* control_posicion(float q1, float q2);  // escalón [°]; q2 = NAN: el codo no cambia
 const char* control_calibrar(char punto, float q2);  // punto 'A' o 'B'
+// Trayectorias. Un eje en NAN conserva su valor actual.
+const char* control_mover_articular(float q1, float q2);  // G0 A B [°]
+// G0 X Y (interpolación articular) o G1 X Y F (recta): [mm], f [mm/min].
+const char* control_mover_xy(float x, float y, float f, bool recta);
 void control_paro();  // apaga todo, vuelve a manual y borra la falla
 
 const char* texto(Modo m);

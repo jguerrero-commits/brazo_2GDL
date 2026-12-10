@@ -81,5 +81,5 @@ PARO               → apaga todo
 - [x] Fase 1: firmware base (hardware, seguridad, protocolo, parámetros)
 - [x] Fase 2: interfaz en Python por USB
 - [x] Fase 3: lazo cerrado (home, PID de la base, calibración del servo)
-- [ ] Fase 4: trayectorias y cinemática
+- [x] Fase 4: trayectorias y cinemática (G0, G1, programas)
 - [ ] Fase 5: prealimentación dinámica
