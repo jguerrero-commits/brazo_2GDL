@@ -12,6 +12,8 @@ Proyecto desarrollado para aprendizaje de control de movimiento.
 
 ```
 firmware/   firmware del ESP32 (PlatformIO, Arduino-ESP32 2.0.17)
+  src/          tarea de control, hardware, protocolo y parámetros
+  lib/calculo/  cálculos sin dependencias de Arduino, probados en la PC
 interfaz/   interfaz en Python (PySide6) por USB
 docs/       plan del proyecto y protocolo serie
 legado/     firmware e interfaz anteriores (protocolo BRAZO_MANUAL_V2), como referencia
@@ -53,8 +55,13 @@ pio device monitor       # terminal serie: escribe una orden y pulsa Enter
 ## Pruebas
 
 ```powershell
-python -m pytest interfaz
+python -m pytest interfaz        # interfaz
+cd firmware
+pio test -e pruebas              # cálculos del firmware (lib/calculo), en la PC
 ```
+
+En Linux o macOS, cambiar `platform = windows_x86` por `platform = native` en
+el entorno `pruebas` de `firmware/platformio.ini`.
 
 ## Prueba rápida del firmware
 
@@ -73,6 +80,6 @@ PARO               → apaga todo
 
 - [x] Fase 1: firmware base (hardware, seguridad, protocolo, parámetros)
 - [x] Fase 2: interfaz en Python por USB
-- [ ] Fase 3: control de la base y calibración del servo
+- [x] Fase 3: lazo cerrado (home, PID de la base, calibración del servo)
 - [ ] Fase 4: trayectorias y cinemática
 - [ ] Fase 5: prealimentación dinámica

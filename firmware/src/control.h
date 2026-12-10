@@ -4,14 +4,20 @@
 #pragma once
 #include <stdint.h>
 
-enum class Modo : uint8_t { APAGADO, MANUAL, FALLA };
-enum class Evento : uint8_t { TIEMPO_MOTOR, TIEMPO_SERVO, LIMITE, ATASCO, ENCODER };
+enum class Modo : uint8_t { APAGADO, MANUAL, HOME, POSICION, FALLA };
+enum class Evento : uint8_t {
+  TIEMPO_MOTOR, TIEMPO_SERVO, LIMITE, ATASCO, ENCODER, HOME_OK, HOME_TIEMPO, SENTIDO
+};
 
 struct Estado {
   uint32_t ms;      // instante de la muestra [ms]
   int32_t cuentas;  // encoder de la base
   float q1;         // ángulo de la base respecto al cero [°]
-  int pot_mV;       // potenciómetro del codo, en el pin del ADC [mV]
+  float q1_ref;     // referencia de la base [°]; NAN fuera de POSICION
+  float w1;         // velocidad de la base [°/s]
+  float q2;         // ángulo del codo medido con el potenciómetro [°]; NAN sin calibrar
+  float q2_ref;     // referencia del codo [°]; NAN si el servo no tiene mando
+  int pot_mV;       // potenciómetro del codo, filtrado, en el pin del ADC [mV]
   bool home;        // pestaña de home detectada
   bool cero;        // el cero ya se fijó: límites de la base activos
   float pwm;        // PWM aplicado a la base [%]
@@ -22,12 +28,16 @@ struct Estado {
 void control_iniciar();
 Estado control_estado();
 bool control_evento(Evento& e);  // true si había un evento pendiente
+bool control_en_movimiento();    // la base tiene mando (manual, home o posición)
 
 // Órdenes: devuelven nullptr si se aceptan, o el motivo del rechazo.
 const char* control_pwm(float pwm, uint32_t duracion_ms);
 const char* control_servo(int us, uint32_t duracion_ms);
 const char* control_cero();
-void control_paro();  // apaga todo y borra la falla
+const char* control_home();
+const char* control_posicion(float q1, float q2);  // q2 = NAN: el codo no cambia
+const char* control_calibrar(char punto, float q2);  // punto 'A' o 'B'
+void control_paro();  // apaga todo, vuelve a manual y borra la falla
 
 const char* texto(Modo m);
 const char* texto(Evento e);

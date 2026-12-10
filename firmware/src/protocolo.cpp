@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "config.h"
 #include "control.h"
@@ -40,23 +41,20 @@ void responder(const char* orden, const char* error) {
 }
 
 // Nombres de las columnas de la línea T, en el mismo orden que enviarEstado().
-const char* const CAMPOS = "CAMPOS ms,cuentas,q1,pot_mV,home,cero,pwm,servo_us,modo";
+const char* const CAMPOS =
+    "CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,modo";
 
 void enviarEstado() {
   const Estado e = control_estado();
-  Serial.printf("T,%lu,%ld,%.2f,%d,%d,%d,%.1f,%d,%s\n", (unsigned long)e.ms, (long)e.cuentas,
-                e.q1, e.pot_mV, e.home, e.cero, e.pwm, e.servo_us, texto(e.modo));
-}
-
-const char* fijarParametro(const char* nombre, float valor) {
-  if (control_estado().pwm != 0) return "deten la base antes de cambiar parametros";
-  return parametros_fijar(nombre, valor);
+  Serial.printf("T,%lu,%ld,%.2f,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%.1f,%d,%s\n", (unsigned long)e.ms,
+                (long)e.cuentas, e.q1, e.q1_ref, e.w1, e.q2, e.q2_ref, e.pot_mV, e.home, e.cero,
+                e.pwm, e.servo_us, texto(e.modo));
 }
 
 // Ejecuta una orden con hasta dos argumentos. false = orden no válida.
 bool ejecutar(const char* orden, const char* a1, const char* a2) {
   long n;
-  float x;
+  float x, y = NAN;
   uint32_t ms;
   if (!strcmp(orden, "ID") && !a1) {
     Serial.println("ID " FIRMWARE_ID);
@@ -74,6 +72,13 @@ bool ejecutar(const char* orden, const char* a1, const char* a2) {
     responder(orden, control_servo(n, ms));
   } else if (!strcmp(orden, "CERO") && !a1) {
     responder(orden, control_cero());
+  } else if (!strcmp(orden, "G28") && !a1) {
+    responder(orden, control_home());
+  } else if (!strcmp(orden, "POS") && aReal(a1, x) && (!a2 || aReal(a2, y))) {
+    responder(orden, control_posicion(x, y));  // sin q2, el codo no cambia
+  } else if (!strcmp(orden, "CAL") && a1 && (!strcasecmp(a1, "A") || !strcasecmp(a1, "B")) &&
+             aReal(a2, x)) {
+    responder(orden, control_calibrar(toupper(a1[0]), x));
   } else if (!strcmp(orden, "PARO") && !a1) {
     control_paro();
     responder(orden, nullptr);
@@ -81,7 +86,7 @@ bool ejecutar(const char* orden, const char* a1, const char* a2) {
     parametros_listar(Serial);
     responder(orden, nullptr);
   } else if (!strcmp(orden, "PAR") && aReal(a2, x)) {
-    responder(orden, fijarParametro(a1, x));
+    responder(orden, parametros_fijar(a1, x, control_en_movimiento()));
   } else if (!strcmp(orden, "GUARDAR") && !a1) {
     responder(orden, parametros_guardar() ? nullptr : "no se pudo escribir la flash");
   } else {

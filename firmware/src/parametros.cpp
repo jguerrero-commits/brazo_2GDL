@@ -12,6 +12,7 @@ struct Definicion {
   float* valor;
   float defecto, minimo, maximo;
   bool signo;          // true: solo admite +1 o -1
+  bool en_marcha;      // true: se puede cambiar con el brazo en movimiento
 };
 
 const Definicion tabla[] = {
@@ -30,6 +31,21 @@ const Definicion tabla[] = {
     {"L2", &par.L2, 0.08, 0.01, 1},
     {"m1", &par.m1, 0.2, 0, 5},
     {"m2", &par.m2, 0.2, 0, 5},
+    // Ganancias iniciales conservadoras: ajustarlas con el brazo.
+    {"kp", &par.kp, 30, 0, 1000, false, true},
+    {"ki", &par.ki, 0, 0, 1000, false, true},
+    {"kd", &par.kd, 0.5, 0, 100, false, true},
+    // Alimentación del L298N menos su caída (unos 2 V).
+    {"v_fuente", &par.v_fuente, 10, 1, 36},
+    {"home_sentido", &par.home_sentido, -1, -1, 1, true},
+    {"home_pwm", &par.home_pwm, 35, 5, 100},
+    // Sin calibrar: puntos iguales, q2 no se puede medir ni mandar.
+    {"cal_q_a", &par.servo.q_a, 0, -180, 180},
+    {"cal_us_a", &par.servo.us_a, 1500, 1000, 2000},
+    {"cal_mv_a", &par.servo.mv_a, 0, 0, 3300},
+    {"cal_q_b", &par.servo.q_b, 0, -180, 180},
+    {"cal_us_b", &par.servo.us_b, 1500, 1000, 2000},
+    {"cal_mv_b", &par.servo.mv_b, 0, 0, 3300},
 };
 
 bool coherentes() { return par.q1_min < par.q1_max && par.servo_min < par.servo_max; }
@@ -63,9 +79,10 @@ bool parametros_guardar() {
   return ok;
 }
 
-const char* parametros_fijar(const char* nombre, float valor) {
+const char* parametros_fijar(const char* nombre, float valor, bool en_movimiento) {
   for (const auto& d : tabla) {
     if (strcasecmp(nombre, d.nombre) != 0) continue;
+    if (en_movimiento && !d.en_marcha) return "deten el brazo para cambiar este parametro";
     if (!admisible(d, valor)) return d.signo ? "solo admite 1 o -1" : "valor fuera de intervalo";
     const float anterior = *d.valor;
     *d.valor = valor;

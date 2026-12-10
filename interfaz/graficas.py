@@ -3,15 +3,18 @@
 from collections import deque
 
 import pyqtgraph as pg
+from PySide6.QtCore import Qt
 
 VENTANA_S = 10          # segundos visibles
 MUESTRAS = 50 * VENTANA_S
 
 # Una gráfica por fila: título y canales (campo de la telemetría, color).
+# Las referencias (campos *_ref) se dibujan punteadas.
 GRAFICAS = [
-    ('Base: q1 [°]', [('q1', 'y')]),
+    ('Base: q1 [°]', [('q1_ref', 'w'), ('q1', 'y')]),
     ('Base: PWM [%]', [('pwm', 'c')]),
-    ('Codo: potenciómetro [mV]', [('pot_mV', 'm')]),
+    ('Codo: q2 [°]', [('q2_ref', 'w'), ('q2', 'm')]),
+    ('Codo: potenciómetro [mV]', [('pot_mV', 'g')]),
 ]
 
 
@@ -33,7 +36,9 @@ class Graficas(pg.GraphicsLayoutWidget):
             else:
                 grafica.setXLink(primera)
             for campo, color in canales:
-                self.curvas[campo] = grafica.plot(pen=pg.mkPen(color, width=2), name=campo)
+                estilo = Qt.DashLine if campo.endswith('_ref') else Qt.SolidLine
+                pluma = pg.mkPen(color, width=2, style=estilo)
+                self.curvas[campo] = grafica.plot(pen=pluma, name=campo)
                 self.datos[campo] = deque(maxlen=MUESTRAS)
         grafica.setLabel('bottom', 't [s]')
 

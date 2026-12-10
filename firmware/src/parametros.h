@@ -2,20 +2,30 @@
 #pragma once
 #include <Print.h>
 
+#include "servo.h"
+
 struct Parametros {
   float sentido_motor;         // +1 o -1: invierte el giro del motor de la base
   float sentido_encoder;       // +1 o -1: invierte el signo de las cuentas
   float cuentas_vuelta;        // cuentas del encoder por vuelta de la base
-  float q1_min, q1_max;        // límites de la base [°]; activos después de CERO
+  float q1_min, q1_max;        // límites de la base [°]; activos después del cero
   float pwm_max;               // PWM máximo de la base [%]
   float servo_min, servo_max;  // pulsos permitidos al servo [µs]
   float L1, L2;                // longitudes de los eslabones [m]
   float m1, m2;                // masas de los eslabones [kg]
+  // Lazo cerrado de la base: el PID entrega voltios.
+  float kp, ki, kd;            // [V/rad], [V/(rad·s)], [V·s/rad]
+  float v_fuente;              // voltaje en el motor con PWM al 100 % [V]
+  float home_sentido;          // +1 o -1: sentido en que se busca el home
+  float home_pwm;              // PWM durante la búsqueda del home [%]
+  CalibracionServo servo;      // dos puntos medidos del codo
 };
 
 extern Parametros par;
 
-void parametros_cargar();                                       // flash o valores por defecto
-bool parametros_guardar();                                      // escribe todos en la flash
-const char* parametros_fijar(const char* nombre, float valor);  // nullptr = aceptado
+void parametros_cargar();   // flash o valores por defecto
+bool parametros_guardar();  // escribe todos en la flash
+// nullptr = aceptado. Con el brazo en movimiento solo se aceptan los
+// parámetros marcados como ajustables en marcha (las ganancias).
+const char* parametros_fijar(const char* nombre, float valor, bool en_movimiento);
 void parametros_listar(Print& salida);

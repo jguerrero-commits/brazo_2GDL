@@ -28,6 +28,8 @@ constexpr uint8_t SERVO_PWM_BITS = 16;
 // --- Tarea de control ---
 constexpr uint32_t PERIODO_CONTROL_MS = 2;  // 500 Hz
 constexpr uint32_t DIVISOR_POT = 10;        // el potenciómetro se lee a 50 Hz
+constexpr float FILTRO_POT = 0.2;           // filtro de primer orden del pot (τ ≈ 0.1 s)
+constexpr int VENTANA_VELOCIDAD = 10;       // la velocidad se estima en 20 ms
 
 // --- Seguridad ---
 constexpr uint32_t ORDEN_PWM_MS = 300;        // duración de PWM si no se indica
@@ -37,3 +39,9 @@ constexpr uint32_t PAUSA_INVERSION_MS = 300;  // reposo antes de invertir el gir
 constexpr float ATASCO_PWM = 40;              // [%] a partir de este PWM se vigila el atasco
 constexpr uint32_t ATASCO_MS = 500;           // tanto tiempo sin cuentas = atasco
 constexpr int32_t CUENTAS_MAX = 30000;        // el contador PCNT es de 16 bits
+constexpr uint32_t HOME_MAX_MS = 15000;       // tiempo máximo de cada etapa del home
+constexpr float MARGEN_LIMITE = 5;            // [°] en lazo cerrado, pasar el límite = falla
+// Sentido: el motor se aleja de la referencia (signo del encoder o del motor al revés).
+constexpr float ALEJAMIENTO_GRADOS = 10;      // error mínimo para vigilarlo
+constexpr float ALEJAMIENTO_RAD_S = 0.5;      // velocidad mínima alejándose
+constexpr uint32_t ALEJAMIENTO_MS = 250;      // tiempo alejándose = falla

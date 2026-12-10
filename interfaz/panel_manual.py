@@ -85,7 +85,7 @@ class PanelManual(QWidget):
         capa.addWidget(base)
         capa.addWidget(codo)
         capa.addStretch()
-        self.habilitar(False)
+        self.habilitar(False, None)
 
     # --- Entradas desde la ventana ---
     def actualizar(self, estado):
@@ -102,10 +102,12 @@ class PanelManual(QWidget):
         if 'servo_min' in parametros and 'servo_max' in parametros:
             self.pulso.setRange(int(parametros['servo_min']), int(parametros['servo_max']))
 
-    def habilitar(self, si):
+    def habilitar(self, listo, modo):
+        # Solo en manual: en HOME o POSICION el firmware rechaza estas órdenes.
+        manual = listo and modo in ('APAGADO', 'MANUAL')
         for control in (self.boton_menos, self.boton_mas, self.boton_cero, self.boton_servo):
-            control.setEnabled(si)
-        if not si:
+            control.setEnabled(manual)
+        if not manual:
             self.detener()
 
     def detener(self, avisar=True):

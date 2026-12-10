@@ -6,18 +6,38 @@ ASCII, sin acentos.
 
 ## Órdenes
 
+### Información
+
 | Orden | Efecto | Respuesta |
 |---|---|---|
 | `ID` | identifica el firmware | `ID BRAZO_2GDL 0.1.0` |
 | `CAMPOS` | nombres de las columnas de la telemetría | `CAMPOS ms,cuentas,...` |
 | `ESTADO` | una muestra del estado | línea `T,...` |
-| `TEL <hz>` | telemetría periódica, 0 a 50 Hz (0 = apagada, al arrancar está apagada) | `OK TEL` |
+| `TEL <hz>` | telemetría periódica, 0 a 50 Hz (0 = apagada; al arrancar está apagada) | `OK TEL` |
+
+### Mando manual (modos `APAGADO` y `MANUAL`)
+
+| Orden | Efecto | Respuesta |
+|---|---|---|
 | `PWM <pct> [ms]` | base en lazo abierto, −100 a 100 %, durante `ms` (300 por defecto, máximo 2000); `PWM 0` la detiene | `OK PWM` |
 | `SERVO <us> [ms]` | pulso al servo dentro de `servo_min..servo_max`, durante `ms` (600 por defecto, máximo 2000); `SERVO 0` quita los pulsos | `OK SERVO` |
 | `CERO` | fija el cero del encoder; solo con la base detenida sobre el home | `OK CERO` |
-| `PARO` | apaga motor y servo y borra la falla | `OK PARO` |
+| `CAL A <q2>` / `CAL B <q2>` | con el servo sostenido por `SERVO`, guarda un punto de calibración: el ángulo medido `q2` [°], el pulso y el potenciómetro | `OK CAL` |
+
+### Lazo cerrado
+
+| Orden | Efecto | Respuesta |
+|---|---|---|
+| `G28` | home automático: busca la pestaña en `home_sentido` y fija el cero (modo `HOME`); al terminar envía `EVENTO HOME_OK` | `OK G28` |
+| `POS <q1> [q2]` | referencia de posición en grados (modo `POSICION`); sin `q2` el codo no cambia. Requiere el cero; `q2` requiere el servo calibrado | `OK POS` |
+
+### Generales
+
+| Orden | Efecto | Respuesta |
+|---|---|---|
+| `PARO` | apaga motor y servo, vuelve a manual y borra la falla | `OK PARO` |
 | `PAR` | lista los parámetros | líneas `PAR`, luego `OK PAR` |
-| `PAR <nombre> <valor>` | cambia un parámetro (con la base detenida) | `OK PAR` |
+| `PAR <nombre> <valor>` | cambia un parámetro; con el brazo en movimiento solo las ganancias | `OK PAR` |
 | `GUARDAR` | guarda los parámetros en la flash | `OK GUARDAR` |
 
 Si una orden se rechaza, la respuesta es `ERROR <orden>: <motivo>` y el estado
@@ -28,28 +48,34 @@ aceptan. Una orden desconocida o mal escrita apaga todas las salidas:
 
 Para mantener un movimiento manual, la interfaz repite la orden antes de que
 caduque (por ejemplo, `PWM 40` cada 100 ms). Si la comunicación se corta, el
-brazo se detiene solo.
+brazo se detiene solo. En `POSICION` el brazo sostiene la referencia hasta
+recibir `PARO`.
 
 ## Telemetría
 
 ```
-T,ms,cuentas,q1,pot_mV,home,cero,pwm,servo_us,modo
+T,ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,modo
 ```
 
 `CAMPOS` devuelve los nombres en el mismo orden. Conviene leer las columnas
-por nombre: las fases siguientes agregan campos.
+por nombre: las fases siguientes agregan campos. Un valor que no existe se
+envía como `nan`.
 
 | Campo | Significado |
 |---|---|
 | `ms` | instante de la muestra [ms] |
 | `cuentas` | encoder de la base |
 | `q1` | ángulo de la base respecto al cero [°] |
-| `pot_mV` | potenciómetro del codo, medido en el pin del ADC [mV] |
+| `q1_ref` | referencia de la base [°]; `nan` fuera de `POSICION` |
+| `w1` | velocidad de la base, estimada en una ventana de 20 ms [°/s] |
+| `q2` | ángulo del codo según el potenciómetro [°]; `nan` sin calibrar |
+| `q2_ref` | referencia del codo [°]; `nan` si el servo no tiene mando en `POSICION` |
+| `pot_mV` | potenciómetro del codo, filtrado, medido en el pin del ADC [mV] |
 | `home` | 1 = pestaña de home detectada |
 | `cero` | 1 = el cero ya se fijó y los límites de la base están activos |
 | `pwm` | PWM aplicado a la base [%] |
 | `servo_us` | pulso aplicado al servo [µs]; 0 = sin pulsos |
-| `modo` | `APAGADO`, `MANUAL` o `FALLA` |
+| `modo` | `APAGADO`, `MANUAL`, `HOME`, `POSICION` o `FALLA` |
 
 ## Eventos
 
@@ -59,9 +85,13 @@ El ESP32 los envía cuando ocurren, como `EVENTO <código> <descripción>`.
 |---|---|---|
 | `TIEMPO_MOTOR` | la orden PWM caducó | motor detenido |
 | `TIEMPO_SERVO` | la orden SERVO caducó | servo sin pulsos |
-| `LIMITE` | la base llegó a `q1_min` o `q1_max` (solo después de `CERO`) | motor detenido |
-| `ATASCO` | PWM ≥ 40 % durante 500 ms sin cambio en el encoder | **falla** |
+| `LIMITE` | en manual, la base llegó a `q1_min` o `q1_max` | motor detenido |
+| `LIMITE` | en `POSICION`, la base pasó un límite por más de 5° | **falla** |
+| `ATASCO` | PWM ≥ 40 % (o buscando el home) durante 500 ms sin cambio en el encoder | **falla** |
 | `ENCODER` | más de 30 000 cuentas (límite del contador de 16 bits) | **falla** |
+| `HOME_OK` | el home terminó y el cero quedó fijado | vuelve a `APAGADO` |
+| `HOME_TIEMPO` | una etapa del home tardó más de 15 s | **falla** |
+| `SENTIDO` | en `POSICION`, el motor se aleja de la referencia durante 250 ms (error > 10°) | **falla** |
 
 En falla se apagan todas las salidas y se rechazan las órdenes de movimiento
 hasta recibir `PARO`.
@@ -73,14 +103,38 @@ hasta recibir `PARO`.
 | `sentido_motor` | 1 | ±1 | −1 invierte el giro del motor de la base |
 | `sentido_encoder` | 1 | ±1 | −1 invierte el signo de las cuentas |
 | `cuentas_vuelta` | 626 | cuentas | cuentas del encoder por vuelta de la base (313 por 180° medidas) |
-| `q1_min`, `q1_max` | −180, 180 | ° | límites de la base, activos después de `CERO` |
-| `pwm_max` | 100 | % | PWM máximo de la base |
+| `q1_min`, `q1_max` | −180, 180 | ° | límites de la base, activos después del cero |
+| `pwm_max` | 100 | % | PWM máximo de la base, también en lazo cerrado |
 | `servo_min`, `servo_max` | 1450, 1550 | µs | pulsos permitidos al servo (intervalo ya probado) |
-| `L1`, `L2` | 0.08, 0.08 | m | longitudes de los eslabones (cinemática, fases siguientes) |
-| `m1`, `m2` | 0.2, 0.2 | kg | masas de los eslabones (modelo dinámico, fases siguientes) |
+| `L1`, `L2` | 0.08, 0.08 | m | longitudes de los eslabones |
+| `m1`, `m2` | 0.2, 0.2 | kg | masas de los eslabones |
+| `kp` | 30 | V/rad | ganancia proporcional (ajustable en movimiento) |
+| `ki` | 0 | V/(rad·s) | ganancia integral (ajustable en movimiento) |
+| `kd` | 0.5 | V·s/rad | ganancia derivativa (ajustable en movimiento) |
+| `v_fuente` | 10 | V | voltaje en el motor con PWM al 100 % (alimentación del L298N menos unos 2 V) |
+| `home_sentido` | −1 | ±1 | sentido de giro en que se busca la pestaña |
+| `home_pwm` | 35 | % | PWM durante el home |
+| `cal_q_a`, `cal_us_a`, `cal_mv_a` | 0, 1500, 0 | °, µs, mV | punto A de la calibración del codo (se llenan con `CAL A`) |
+| `cal_q_b`, `cal_us_b`, `cal_mv_b` | 0, 1500, 0 | °, µs, mV | punto B (con `CAL B`) |
 
-Los cambios con `PAR` se pierden al reiniciar si no se envía `GUARDAR`.
+Los cambios con `PAR` o `CAL` se pierden al reiniciar si no se envía `GUARDAR`.
 
 **Sentidos.** Con PWM positivo las cuentas deben crecer. Si decrecen, cambiar
 `sentido_encoder` (o `sentido_motor`) a −1. Para que q1 positivo sea el giro
 antihorario visto desde arriba, como en la cinemática, se invierten los dos.
+
+**PID.** Trabaja en unidades SI: el error está en radianes y la salida en
+voltios, que se convierten a PWM con `v_fuente`. La salida se limita a
+`v_fuente · pwm_max / 100`.
+
+## Primera prueba en lazo cerrado
+
+1. Con `PWM 40 500`, comprobar que las cuentas crecen. Si no, corregir los
+   sentidos y `GUARDAR`.
+2. `G28`. Si la base gira alejándose de la pestaña, `PARO`, cambiar
+   `home_sentido` y repetir. Si no se mueve (`ATASCO`), subir `home_pwm`.
+3. `POS 10`: escalón pequeño. Si aparece `SENTIDO`, el signo está mal.
+4. Ajustar `kp` y `kd` observando la respuesta a escalones; agregar `ki` al
+   final para quitar el error en estado estacionario.
+5. Calibrar el codo: `SERVO 1460`, medir el ángulo, `CAL A <ángulo>`;
+   `SERVO 1540`, medir, `CAL B <ángulo>`; `GUARDAR`. Después, `POS <q1> <q2>`.

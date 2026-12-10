@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLin
 
 from .conexion import Conexion, puertos
 from .graficas import Graficas
+from .panel_calibracion import PanelCalibracion
+from .panel_control import PanelControl
 from .panel_manual import PanelManual
 from .panel_parametros import PanelParametros
 from .protocolo import interpretar
@@ -64,12 +66,19 @@ class Ventana(QMainWindow):
         barra.addWidget(self.boton_paro)
 
         # --- Paneles, consola y gráficas ---
+        # Los paneles de mando comparten la interfaz: actualizar(estado),
+        # actualizar_parametros(p), habilitar(listo, modo) y detener(avisar).
         self.manual = PanelManual(self.enviar)
+        self.control = PanelControl(self.enviar)
+        self.calibracion = PanelCalibracion(self.enviar)
+        self.mandos = [self.manual, self.control, self.calibracion]
         self.ajustes = PanelParametros(self.enviar)
         self.paneles = QTabWidget()
         self.paneles.addTab(self.manual, 'Manual')
+        self.paneles.addTab(self.control, 'Control')
+        self.paneles.addTab(self.calibracion, 'Calibración')
         self.paneles.addTab(self.ajustes, 'Parámetros')
-        self.paneles.currentChanged.connect(lambda _: self.manual.detener())
+        self.paneles.currentChanged.connect(lambda _: self._soltar())
 
         self.consola = QPlainTextEdit(readOnly=True)
         self.consola.setMaximumBlockCount(500)
@@ -115,7 +124,8 @@ class Ventana(QMainWindow):
             muestra = mensaje.datos
             self.ultima_muestra = time.monotonic()
             self.modo = muestra.get('modo')
-            self.manual.actualizar(muestra)
+            for panel in self.mandos:
+                panel.actualizar(muestra)
             self.graficas.agregar(muestra)
             self.registro.agregar(muestra)
             return
@@ -127,15 +137,21 @@ class Ventana(QMainWindow):
             nombre, valor, minimo, maximo = mensaje.datos
             self.parametros[nombre] = valor
             self.ajustes.actualizar_parametro(nombre, valor, minimo, maximo)
-            self.manual.actualizar_parametros(self.parametros)
+            for panel in self.mandos:
+                panel.actualizar_parametros(self.parametros)
             return
         if linea.startswith('T,') or linea in SILENCIOSAS:
             return
         self._mostrar(linea, mensaje.tipo)
 
     def paro(self):
-        self.manual.detener(avisar=False)
+        self._soltar(avisar=False)
         self.enviar('PARO')
+
+    def _soltar(self, avisar=True):
+        """Suelta los mandos que repiten órdenes (botones mantenidos)."""
+        for panel in self.mandos:
+            panel.detener(avisar)
 
     # --- Conexión ---
     def _actualizar_puertos(self):
@@ -186,7 +202,7 @@ class Ventana(QMainWindow):
         self._mostrar(f'Puerto cerrado: {motivo}', 'EVENTO')
 
     def _conexion_perdida(self, motivo):
-        self.manual.detener(avisar=False)
+        self._soltar(avisar=False)
         self._desconectar(motivo)
 
     def _vigilar(self):
@@ -194,7 +210,8 @@ class Ventana(QMainWindow):
         abierta = self.conexion.abierta
         identificado = abierta and self.firmware is not None
         listo = identificado and ahora - self.ultima_muestra < SIN_TELEMETRIA_S
-        self.manual.habilitar(listo)
+        for panel in self.mandos:
+            panel.habilitar(listo, self.modo)
         self.ajustes.habilitar(identificado)
         # Muchas placas se reinician al abrir el puerto: se pregunta hasta que responda.
         if abierta and not identificado and ahora - self.ultimo_id > 0.5:
@@ -240,7 +257,7 @@ class Ventana(QMainWindow):
     def changeEvent(self, evento):
         # Si la ventana pierde el foco, se sueltan los botones de movimiento.
         if evento.type() == QEvent.ActivationChange and not self.isActiveWindow():
-            self.manual.detener()
+            self._soltar()
         super().changeEvent(evento)
 
     def closeEvent(self, evento):
