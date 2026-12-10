@@ -12,6 +12,7 @@ Proyecto desarrollado para aprendizaje de control de movimiento.
 
 ```
 firmware/   firmware del ESP32 (PlatformIO, Arduino-ESP32 2.0.17)
+interfaz/   interfaz en Python (PySide6) por USB
 docs/       plan del proyecto y protocolo serie
 legado/     firmware e interfaz anteriores (protocolo BRAZO_MANUAL_V2), como referencia
 ```
@@ -19,7 +20,7 @@ legado/     firmware e interfaz anteriores (protocolo BRAZO_MANUAL_V2), como ref
 - [docs/plan.md](docs/plan.md): arquitectura, estrategia de control y fases.
 - [docs/protocolo.md](docs/protocolo.md): órdenes, telemetría, eventos y parámetros.
 
-## Compilar y cargar el firmware
+## Instalación
 
 En PowerShell, desde la carpeta del repositorio:
 
@@ -27,14 +28,35 @@ En PowerShell, desde la carpeta del repositorio:
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+```
 
+## Interfaz
+
+```powershell
+python -m interfaz
+```
+
+Elige el puerto del ESP32 y pulsa Conectar. Los botones de movimiento se
+mantienen pulsados; al soltarlos, al cambiar de pestaña o si la ventana pierde
+el foco, el brazo se detiene. `Esc` o el botón PARO apagan todo. La consola de
+abajo envía cualquier orden del [protocolo](docs/protocolo.md).
+
+## Firmware
+
+```powershell
 cd firmware
 pio run                  # compila (la primera vez descarga la plataforma del ESP32)
 pio run -t upload        # carga al ESP32 por USB
 pio device monitor       # terminal serie: escribe una orden y pulsa Enter
 ```
 
-## Prueba rápida
+## Pruebas
+
+```powershell
+python -m pytest interfaz
+```
+
+## Prueba rápida del firmware
 
 Con el monitor serie abierto:
 
@@ -50,7 +72,7 @@ PARO               → apaga todo
 ## Estado
 
 - [x] Fase 1: firmware base (hardware, seguridad, protocolo, parámetros)
-- [ ] Fase 2: interfaz en Python por USB
+- [x] Fase 2: interfaz en Python por USB
 - [ ] Fase 3: control de la base y calibración del servo
 - [ ] Fase 4: trayectorias y cinemática
 - [ ] Fase 5: prealimentación dinámica
