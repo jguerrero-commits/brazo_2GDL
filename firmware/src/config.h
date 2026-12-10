@@ -30,6 +30,8 @@ constexpr uint32_t PERIODO_CONTROL_MS = 2;  // 500 Hz
 constexpr uint32_t DIVISOR_POT = 10;        // el potenciómetro se lee a 50 Hz
 constexpr float FILTRO_POT = 0.2;           // filtro de primer orden del pot (τ ≈ 0.1 s)
 constexpr int VENTANA_VELOCIDAD = 10;       // la velocidad se estima en 20 ms
+constexpr int MUESTRAS_ENSAYO = 1000;       // ensayo EXP: hasta 2 s a 500 Hz
+constexpr uint32_t ENSAYO_MS = 1000;        // duración de EXP si no se indica
 
 // --- Seguridad ---
 constexpr uint32_t ORDEN_PWM_MS = 300;        // duración de PWM si no se indica

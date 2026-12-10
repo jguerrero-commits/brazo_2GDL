@@ -2,9 +2,10 @@
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QPushButton, QSpinBox, QVBoxLayout, QWidget)
+                               QPushButton, QSpinBox, QVBoxLayout)
 
 from .modelo import calibracion_valida
+from .panel_base import PanelMando
 
 RENOVAR_SERVO_MS = 200   # el firmware quita los pulsos a los 600 ms sin orden
 AYUDA = ('Sostén el servo en un pulso, mide el ángulo físico con un transportador, '
@@ -12,7 +13,7 @@ AYUDA = ('Sostén el servo en un pulso, mide el ángulo físico con un transport
          'en la flash. Mientras más separados estén los puntos, mejor.')
 
 
-class PanelCalibracion(QWidget):
+class PanelCalibracion(PanelMando):
     def __init__(self, enviar):
         super().__init__()
         self.enviar = enviar

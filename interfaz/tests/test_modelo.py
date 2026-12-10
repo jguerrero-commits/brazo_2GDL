@@ -1,6 +1,7 @@
 import pytest
 
-from interfaz.modelo import calibracion_valida, directa, rango_q2, zona_alcanzable
+from interfaz.modelo import (calibracion_valida, directa, inercia_base, rango_q2,
+                             zona_alcanzable)
 
 CALIBRADO = {'cal_q_a': 0, 'cal_us_a': 1500, 'cal_mv_a': 1000,
              'cal_q_b': 90, 'cal_us_b': 1700, 'cal_mv_b': 2000,
@@ -27,6 +28,12 @@ def test_directa():
     assert codo == pytest.approx((80, 0)) and efector == pytest.approx((160, 0))
     _, efector = directa(p, 90, -90)
     assert efector == pytest.approx((80, 80))
+
+
+def test_inercia_base_practica11():
+    p = {'m1': 2.0, 'm2': 1.5, 'L1': 0.30, 'L2': 0.25}
+    assert inercia_base(p, 0) == pytest.approx(0.33875)
+    assert inercia_base(p, 180) == pytest.approx(0.11375)
 
 
 def test_zona_alcanzable():

@@ -1,14 +1,16 @@
-"""Lazo cerrado: home, posición de las articulaciones y ganancias del PID."""
+"""Lazo cerrado: home, posición, ganancias del PID, prealimentación y error de cada movimiento."""
 
 import math
 
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+                               QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
 
 from .modelo import rango_q2
+from .panel_base import PanelMando
 
 PASO_GRADOS = 10
 GANANCIAS = (('kp', 'Kp [V/rad]'), ('ki', 'Ki [V/(rad·s)]'), ('kd', 'Kd [V·s/rad]'))
+MODOS_FF = ('0: solo PID', '1: PID + modelo del motor', '2: PID + dinámica inversa')
 
 
 def _texto(valor, unidad='°'):
@@ -24,7 +26,7 @@ def _caja(minimo, maximo, decimales=1, sufijo='°'):
     return caja
 
 
-class PanelControl(QWidget):
+class PanelControl(PanelMando):
     def __init__(self, enviar):
         super().__init__()
         self.enviar = enviar
@@ -87,8 +89,21 @@ class PanelControl(QWidget):
         self.boton_ganancias.clicked.connect(self._aplicar_ganancias)
         capa_ganancias.addRow(self.boton_ganancias)
 
+        # --- Prealimentación y error de seguimiento ---
+        self.ff = QComboBox()
+        self.ff.addItems(MODOS_FF)
+        self.ff.currentIndexChanged.connect(lambda modo: self.enviar(f'PAR ff {modo}'))
+        self.metricas = QLabel('Haz un movimiento G0 o G1 para medir el error.')
+        self.metricas.setWordWrap(True)
+        self.errores = []          # error de q1 durante el movimiento en curso [°]
+        self.moviendo = False
+        prealimentacion = QGroupBox('Prealimentación (los valores salen de Identificación)')
+        capa_ff = QFormLayout(prealimentacion)
+        capa_ff.addRow('Modo:', self.ff)
+        capa_ff.addRow(self.metricas)
+
         capa = QVBoxLayout(self)
-        for grupo in (home, posicion, medido, ganancias):
+        for grupo in (home, posicion, medido, ganancias, prealimentacion):
             capa.addWidget(grupo)
         capa.addStretch()
         self.habilitar(False, None)
@@ -99,6 +114,7 @@ class PanelControl(QWidget):
             self.etiquetas[nombre].setText(_texto(estado.get(nombre)))
         error = estado['q1_ref'] - estado['q1'] if not math.isnan(estado['q1_ref']) else None
         self.etiquetas['error'].setText(_texto(error))
+        self._medir_movimiento(bool(estado.get('mov')), error)
 
     def actualizar_parametros(self, p):
         if 'q1_min' in p and 'q1_max' in p:
@@ -114,13 +130,28 @@ class PanelControl(QWidget):
         for nombre, caja in self.ganancias.items():
             if nombre in p and not caja.hasFocus():
                 caja.setValue(p[nombre])
+        if 'ff' in p:
+            self.ff.blockSignals(True)   # mostrar el valor del firmware sin reenviarlo
+            self.ff.setCurrentIndex(int(p['ff']))
+            self.ff.blockSignals(False)
 
     def habilitar(self, listo, modo):
-        for control in [self.boton_home, self.boton_ir, self.boton_ganancias, *self.botones_paso]:
+        for control in [self.boton_home, self.boton_ir, self.boton_ganancias, self.ff,
+                        *self.botones_paso]:
             control.setEnabled(listo)
 
-    def detener(self, avisar=True):
-        pass   # las órdenes de este panel no se repiten: no hay nada que soltar
+    def _medir_movimiento(self, moviendo, error):
+        """Acumula el error durante cada trayectoria y lo resume al terminar."""
+        if moviendo and not self.moviendo:
+            self.errores = []
+        if moviendo and error is not None:
+            self.errores.append(error)
+        if not moviendo and self.moviendo and self.errores:
+            maximo = max(abs(e) for e in self.errores)
+            rms = math.sqrt(sum(e * e for e in self.errores) / len(self.errores))
+            self.metricas.setText(f'Último movimiento ({self.ff.currentText()}): '
+                                  f'error máx. {maximo:.2f}°, RMS {rms:.2f}°')
+        self.moviendo = moviendo
 
     def _ir(self):
         if self.mover_codo.isChecked():

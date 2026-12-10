@@ -37,6 +37,16 @@ def directa(p, q1, q2):
     return codo, (codo[0] + L2 * math.cos(b), codo[1] + L2 * math.sin(b))
 
 
+def inercia_base(p, q2):
+    """M11 de la práctica 10 con barras uniformes [kg·m²], q2 en grados (igual que dinamica.cpp)."""
+    m1, m2, L1, L2 = p['m1'], p['m2'], p['L1'], p['L2']
+    lc1, lc2 = L1 / 2, L2 / 2
+    I1, I2 = m1 * L1 ** 2 / 12, m2 * L2 ** 2 / 12
+    alfa = I1 + I2 + m1 * lc1 ** 2 + m2 * (L1 ** 2 + lc2 ** 2)
+    beta = m2 * L1 * lc2
+    return alfa + 2 * beta * math.cos(math.radians(q2))
+
+
 def zona_alcanzable(p, n1=40, n2=15):
     """Puntos del efector [mm] dentro de los límites de q1 y del servo (vacío sin calibrar)."""
     rango = rango_q2(p)

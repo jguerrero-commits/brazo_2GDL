@@ -53,6 +53,13 @@ const Definicion tabla[] = {
     {"f_defecto", &par.f_defecto, 1200, 1, 30000},
     {"a_xy", &par.a_xy, 100, 1, 10000},
     {"codo", &par.codo, 1, -1, 1, true},
+    // Prealimentación: los valores salen de la identificación (EXP).
+    {"ff", &par.ff, 0, 0, 2, false, true},
+    {"k_v", &par.k_v, 0, 0, 100, false, true},
+    {"k_a", &par.k_a, 0, 0, 100, false, true},
+    {"v_c", &par.v_c, 0, 0, 36, false, true},
+    {"c_par", &par.c_par, 0, 0, 10000, false, true},
+    {"J_r", &par.J_r, 0, 0, 10, false, true},
 };
 
 bool coherentes() { return par.q1_min < par.q1_max && par.servo_min < par.servo_max; }

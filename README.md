@@ -15,6 +15,7 @@ firmware/   firmware del ESP32 (PlatformIO, Arduino-ESP32 2.0.17)
   src/          tarea de control, hardware, protocolo y parámetros
   lib/calculo/  cálculos sin dependencias de Arduino, probados en la PC
 interfaz/   interfaz en Python (PySide6) por USB
+simulacion/ simulación en MATLAB de la base con el modelo identificado
 docs/       plan del proyecto y protocolo serie
 legado/     firmware e interfaz anteriores (protocolo BRAZO_MANUAL_V2), como referencia
 ```
@@ -43,6 +44,21 @@ mantienen pulsados; al soltarlos, al cambiar de pestaña o si la ventana pierde
 el foco, el brazo se detiene. `Esc` o el botón PARO apagan todo. La consola de
 abajo envía cualquier orden del [protocolo](docs/protocolo.md).
 
+Pestañas: Manual, Control (home, posición, PID, prealimentación y error de
+cada movimiento), Movimiento (código G y programas), Calibración del codo,
+Identificación del motor y Parámetros. A la derecha, gráficas en tiempo real
+y la vista superior del brazo.
+
+## Simulación
+
+Graba un movimiento con "Grabar CSV" (se guarda también un JSON con los
+parámetros) y compáralo con el modelo identificado en MATLAB:
+
+```matlab
+cd simulacion
+simular_base('ruta\telemetria.csv')
+```
+
 ## Firmware
 
 ```powershell
@@ -69,7 +85,8 @@ Con el monitor serie abierto:
 
 ```
 ID                 → ID BRAZO_2GDL 0.1.0
-ESTADO             → T,ms,cuentas,q1,pot_mV,home,cero,pwm,servo_us,modo
+CAMPOS             → nombres de las columnas de la telemetría
+ESTADO             → una línea T con el estado actual
 PWM 40 500         → la base gira 0.5 s; las cuentas deben aumentar
 SERVO 1500 1000    → el servo va al centro durante 1 s
 PAR                → lista los parámetros
@@ -82,4 +99,4 @@ PARO               → apaga todo
 - [x] Fase 2: interfaz en Python por USB
 - [x] Fase 3: lazo cerrado (home, PID de la base, calibración del servo)
 - [x] Fase 4: trayectorias y cinemática (G0, G1, programas)
-- [ ] Fase 5: prealimentación dinámica
+- [x] Fase 5: identificación del motor, prealimentación y simulación

@@ -5,6 +5,7 @@
 #include "cinematica.h"
 #include "config.h"
 #include "derivada.h"
+#include "dinamica.h"
 #include "hardware.h"
 #include "parametros.h"
 #include "pid.h"
@@ -15,7 +16,7 @@ namespace {
 constexpr float GRADOS_POR_RAD = 180.0f / PI;
 constexpr float DT = PERIODO_CONTROL_MS / 1000.0f;
 
-enum class Lazo : uint8_t { MANUAL, HOME, POSICION };
+enum class Lazo : uint8_t { MANUAL, HOME, POSICION, ENSAYO };
 enum class EtapaHome : uint8_t { SALIR, PAUSA, BUSCAR };
 
 // Lo que comparten la tarea de control y las órdenes, protegido por el candado.
@@ -34,11 +35,23 @@ struct Orden {
   uint32_t inicio_etapa = 0;
   float q1_ref = 0;          // [°]
   float q2_ref = NAN;        // [°]; NAN = el servo no tiene mando
-  float w1_ref = 0;          // [rad/s]
+  Articular w_ref = {0, 0};  // velocidades de referencia [rad/s]
+  Articular a_ref = {0, 0};  // aceleraciones de referencia [rad/s²]
+  float pwm_ff = 0;          // parte del PWM que viene de la prealimentación [%]
   bool reiniciar_pid = false;
   Trayectoria trayectoria;
   bool moviendo = false;     // hay una trayectoria en curso
   uint32_t inicio_mov = 0;
+};
+
+// Ensayo de identificación. La tarea escribe mientras dura; el protocolo lo
+// lee cuando 'listo' indica que terminó.
+struct Ensayo {
+  int32_t cuentas[MUESTRAS_ENSAYO];
+  int n = 0;
+  float pwm = 0;
+  uint32_t inicio = 0, duracion_ms = 0;
+  bool listo = false;
 };
 
 // Eventos detectados durante un ciclo; se envían al terminar.
@@ -52,6 +65,7 @@ struct Avisos {
 
 portMUX_TYPE candado = portMUX_INITIALIZER_UNLOCKED;
 Orden orden;
+Ensayo ensayo;
 Estado estado = {};
 QueueHandle_t eventos;
 
@@ -82,6 +96,12 @@ void detenerMotor(uint32_t ahora) {
   orden.pwm = 0;
 }
 
+// El brazo hace algo que otra orden de movimiento no debe interrumpir.
+bool ocupado() {
+  return orden.lazo == Lazo::HOME || orden.lazo == Lazo::ENSAYO || orden.moviendo ||
+         (orden.lazo == Lazo::MANUAL && orden.pwm != 0);
+}
+
 void entrarEnFalla(Avisos& avisos, Evento e) {
   if (orden.falla) return;
   orden.falla = true;
@@ -92,6 +112,7 @@ Modo modoActual() {
   if (orden.falla) return Modo::FALLA;
   if (orden.lazo == Lazo::HOME) return Modo::HOME;
   if (orden.lazo == Lazo::POSICION) return Modo::POSICION;
+  if (orden.lazo == Lazo::ENSAYO) return Modo::ENSAYO;
   return (orden.pwm != 0 || orden.servo_us != 0) ? Modo::MANUAL : Modo::APAGADO;
 }
 
@@ -152,18 +173,31 @@ void seguirTrayectoria(uint32_t ahora, Avisos& avisos) {
     entrarEnFalla(avisos, Evento::TRAYECTORIA);
     return;
   }
+  const bool con_codo = !isnan(orden.q2_ref);
   orden.q1_ref = r.q.q1 * GRADOS_POR_RAD;
-  orden.w1_ref = r.dq.q1;
-  if (!isnan(orden.q2_ref)) orden.q2_ref = r.q.q2 * GRADOS_POR_RAD;
+  if (con_codo) orden.q2_ref = r.q.q2 * GRADOS_POR_RAD;
+  orden.w_ref = {r.dq.q1, con_codo ? r.dq.q2 : 0};
+  orden.a_ref = {r.ddq.q1, con_codo ? r.ddq.q2 : 0};
   if (t >= orden.trayectoria.duracion()) {
     orden.moviendo = false;
-    orden.w1_ref = 0;
+    orden.w_ref = orden.a_ref = {0, 0};
     avisos.agregar(Evento::FIN_MOV);
   }
 }
 
-// Posición: PID de la base en voltios; el codo recibe su ángulo por la calibración.
-void cicloPosicion(uint32_t ahora, float q1, float w1, Avisos& avisos) {
+// Voltaje de prealimentación para la referencia actual. Para la dinámica se
+// usa el codo deseado o, si no tiene mando, el medido.
+float prealimentacion(float q2_medido) {
+  const Prealimentacion ff = {int(lroundf(par.ff)), par.k_v, par.k_a, par.v_c, par.c_par, par.J_r};
+  const Dinamica dinamica = {par.m1, par.m2, par.L1, par.L2};
+  const float q2 = !isnan(orden.q2_ref) ? orden.q2_ref : (isnan(q2_medido) ? 0 : q2_medido);
+  const Referencia r = {{orden.q1_ref / GRADOS_POR_RAD, q2 / GRADOS_POR_RAD}, orden.w_ref, orden.a_ref};
+  return ff.voltaje(dinamica, r);
+}
+
+// Posición: PID de la base en voltios, más la prealimentación; el codo recibe
+// su ángulo por la calibración.
+void cicloPosicion(uint32_t ahora, float q1, float w1, float q2, Avisos& avisos) {
   if (orden.reiniciar_pid) {
     pid.reiniciar();
     inicioAlejamiento = ahora;
@@ -176,8 +210,10 @@ void cicloPosicion(uint32_t ahora, float q1, float w1, Avisos& avisos) {
   pid.salida_max = par.v_fuente * par.pwm_max / 100;
 
   const float e = (orden.q1_ref - q1) / GRADOS_POR_RAD;  // [rad]
-  const float v = pid.actualizar(e, orden.w1_ref - w1, DT);  // [V]
+  const float vff = prealimentacion(q2);                   // [V]
+  const float v = pid.actualizar(e, orden.w_ref.q1 - w1, DT, vff);
   orden.pwm = 100 * v / par.v_fuente;
+  orden.pwm_ff = 100 * vff / par.v_fuente;
   orden.servo_us = isnan(orden.q2_ref)
                        ? 0
                        : lroundf(constrain(par.servo.pulso(orden.q2_ref), par.servo_min, par.servo_max));
@@ -190,6 +226,19 @@ void cicloPosicion(uint32_t ahora, float q1, float w1, Avisos& avisos) {
                           fabsf(w1) > ALEJAMIENTO_RAD_S;
   if (!alejandose) inicioAlejamiento = ahora;
   else if (ahora - inicioAlejamiento >= ALEJAMIENTO_MS) entrarEnFalla(avisos, Evento::SENTIDO);
+}
+
+// Ensayo: PWM constante desde el reposo; se registran las cuentas en cada ciclo.
+void cicloEnsayo(uint32_t ahora, int32_t cuentas, float q1) {
+  if (ensayo.n < MUESTRAS_ENSAYO) ensayo.cuentas[ensayo.n++] = cuentas;
+  orden.pwm = ensayo.pwm;
+  const bool fin = ahora - ensayo.inicio >= ensayo.duracion_ms || ensayo.n >= MUESTRAS_ENSAYO ||
+                   (orden.cero && empujaFueraDeLimite(q1, orden.pwm));
+  if (fin) {
+    detenerMotor(ahora);
+    orden.lazo = Lazo::MANUAL;
+    ensayo.listo = true;
+  }
 }
 
 // Reglas que valen en todos los modos.
@@ -205,6 +254,7 @@ void reglasComunes(uint32_t ahora, int32_t cuentas, Avisos& avisos) {
   }
   if (abs(cuentas) > CUENTAS_MAX) entrarEnFalla(avisos, Evento::ENCODER);
   if (orden.falla) {
+    if (orden.lazo == Lazo::ENSAYO) ensayo.listo = true;  // se envía lo registrado
     detenerMotor(ahora);
     orden.servo_us = 0;
     orden.lazo = Lazo::MANUAL;
@@ -219,9 +269,7 @@ const char* puedeMover() {
   if (orden.falla) return "brazo en falla: envia PARO";
   if (!orden.cero) return "falta el cero: envia G28";
   if (orden.moviendo) return "hay un movimiento en curso";
-  if (orden.lazo == Lazo::HOME || (orden.lazo == Lazo::MANUAL && orden.pwm != 0)) {
-    return "deten el brazo antes";
-  }
+  if (ocupado()) return "deten el brazo antes";
   return nullptr;
 }
 
@@ -298,7 +346,8 @@ void tareaControl(void*) {
     switch (orden.lazo) {
       case Lazo::MANUAL: cicloManual(ahora, q1, avisos); break;
       case Lazo::HOME: cicloHome(ahora, home, avisos); break;
-      case Lazo::POSICION: cicloPosicion(ahora, q1, w1, avisos); break;
+      case Lazo::POSICION: cicloPosicion(ahora, q1, w1, q2, avisos); break;
+      case Lazo::ENSAYO: cicloEnsayo(ahora, cuentas, q1); break;
     }
     reglasComunes(ahora, cuentas, avisos);
     const bool fijarCero = orden.pedir_cero;
@@ -310,8 +359,8 @@ void tareaControl(void*) {
     const float pwm = orden.pwm;
     const int servo = orden.servo_us;
     estado = {ahora, cuentas, q1, enPosicion ? orden.q1_ref : NAN, w1 * GRADOS_POR_RAD, q2,
-              enPosicion ? orden.q2_ref : NAN, int(lroundf(pot)), home, orden.cero, pwm, servo,
-              orden.moviendo, modoActual()};
+              enPosicion ? orden.q2_ref : NAN, int(lroundf(pot)), home, orden.cero, pwm,
+              enPosicion ? orden.pwm_ff : 0, servo, orden.moviendo, modoActual()};
     portEXIT_CRITICAL(&candado);
 
     // 3. Actuadores y avisos (fuera del candado).
@@ -359,7 +408,7 @@ const char* control_pwm(float pwm, uint32_t duracion_ms) {
   } else if (orden.falla) {
     error = "brazo en falla: envia PARO";
   } else if (orden.lazo != Lazo::MANUAL) {
-    error = "en HOME o POSICION: envia PARO para volver a manual";
+    error = "fuera de manual: envia PARO para volver";
   } else if (fabsf(pwm) > par.pwm_max) {
     error = "PWM mayor que pwm_max";
   } else if (orden.cero && empujaFueraDeLimite(estado.q1, pwm)) {
@@ -388,7 +437,7 @@ const char* control_servo(int us, uint32_t duracion_ms) {
   } else if (orden.falla) {
     error = "brazo en falla: envia PARO";
   } else if (orden.lazo != Lazo::MANUAL) {
-    error = "en HOME o POSICION: envia PARO para volver a manual";
+    error = "fuera de manual: envia PARO para volver";
   } else if (us < par.servo_min || us > par.servo_max) {
     error = "pulso fuera de servo_min..servo_max";
   } else {
@@ -417,8 +466,7 @@ const char* control_home() {
   portENTER_CRITICAL(&candado);
   if (orden.falla) {
     error = "brazo en falla: envia PARO";
-  } else if (orden.lazo == Lazo::HOME || orden.moviendo ||
-             (orden.lazo == Lazo::MANUAL && orden.pwm != 0)) {
+  } else if (ocupado()) {
     error = "deten el brazo antes del home";
   } else {
     orden.lazo = Lazo::HOME;
@@ -438,10 +486,10 @@ const char* control_posicion(float q1, float q2) {
     error = "brazo en falla: envia PARO";
   } else if (!orden.cero) {
     error = "falta el cero: envia G28";
-  } else if (orden.lazo == Lazo::HOME || (orden.lazo == Lazo::MANUAL && orden.pwm != 0)) {
-    error = "deten el brazo antes";
   } else if (orden.moviendo) {
     error = "hay un movimiento en curso";
+  } else if (ocupado()) {
+    error = "deten el brazo antes";
   } else if (q1 < par.q1_min || q1 > par.q1_max) {
     error = "q1 fuera de q1_min..q1_max";
   } else if (!isnan(q2) && !q2Alcanzable(q2)) {
@@ -453,7 +501,7 @@ const char* control_posicion(float q1, float q2) {
       orden.q2_ref = NAN;
     }
     orden.q1_ref = q1;
-    orden.w1_ref = 0;
+    orden.w_ref = orden.a_ref = {0, 0};
     if (!isnan(q2)) orden.q2_ref = q2;
   }
   portEXIT_CRITICAL(&candado);
@@ -537,6 +585,45 @@ const char* control_calibrar(char punto, float q2) {
   return error;
 }
 
+const char* control_ensayo(float pwm, uint32_t duracion_ms) {
+  const uint32_t ahora = millis();
+  const char* error = nullptr;
+  portENTER_CRITICAL(&candado);
+  if (orden.falla) {
+    error = "brazo en falla: envia PARO";
+  } else if (!orden.cero) {
+    error = "falta el cero: envia G28";
+  } else if (orden.lazo != Lazo::MANUAL || orden.pwm != 0) {
+    error = "deten el brazo antes del ensayo";
+  } else if (pwm == 0 || fabsf(pwm) > par.pwm_max) {
+    error = "PWM fuera de intervalo";
+  } else if (empujaFueraDeLimite(estado.q1, pwm)) {
+    error = "limite de la base";
+  } else if (ahora - orden.ultimo_paro < PAUSA_INVERSION_MS) {
+    error = "espera a que la base se detenga";
+  } else {
+    orden.lazo = Lazo::ENSAYO;
+    orden.servo_us = 0;
+    ensayo.n = 0;
+    ensayo.pwm = pwm;
+    ensayo.inicio = ahora;
+    ensayo.duracion_ms = duracion_ms;
+    ensayo.listo = false;
+  }
+  portEXIT_CRITICAL(&candado);
+  return error;
+}
+
+bool control_ensayo_terminado(const int32_t*& cuentas, int& n) {
+  portENTER_CRITICAL(&candado);
+  const bool listo = ensayo.listo;
+  ensayo.listo = false;
+  n = ensayo.n;
+  portEXIT_CRITICAL(&candado);
+  cuentas = ensayo.cuentas;  // la tarea ya no escribe: el ensayo terminó
+  return listo;
+}
+
 void control_paro() {
   const uint32_t ahora = millis();
   portENTER_CRITICAL(&candado);
@@ -555,6 +642,7 @@ const char* texto(Modo m) {
     case Modo::MANUAL: return "MANUAL";
     case Modo::HOME: return "HOME";
     case Modo::POSICION: return "POSICION";
+    case Modo::ENSAYO: return "ENSAYO";
     case Modo::FALLA: return "FALLA";
   }
   return "?";

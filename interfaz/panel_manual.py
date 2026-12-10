@@ -6,13 +6,15 @@ que caduque en el firmware; al soltar se envía la orden de paro.
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget)
+                               QPushButton, QSlider, QSpinBox, QVBoxLayout)
+
+from .panel_base import PanelMando
 
 RENOVAR_PWM_MS = 100     # el firmware detiene la base a los 300 ms sin orden
 RENOVAR_SERVO_MS = 200   # y quita los pulsos del servo a los 600 ms
 
 
-class PanelManual(QWidget):
+class PanelManual(PanelMando):
     def __init__(self, enviar):
         super().__init__()
         self.enviar = enviar

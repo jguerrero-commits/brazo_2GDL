@@ -4,6 +4,7 @@
 
 #include "cinematica.h"
 #include "derivada.h"
+#include "dinamica.h"
 #include "pid.h"
 #include "servo.h"
 #include "trayectoria.h"
@@ -176,8 +177,52 @@ void test_recta_practica11() {
   TEST_ASSERT_FLOAT_WITHIN(0.05, (despues.dq.q2 - antes.dq.q2) / (2 * h), r.ddq.q2);
 }
 
+// --- Dinámica y prealimentación ---
+
+const Dinamica brazo_p11 = {2.0, 1.5, 0.30, 0.25};  // práctica 10 y 11
+
+void test_inercia_base_practica11() {
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.33875, brazo_p11.M11(0));            // extendido
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.11375, brazo_p11.M11((float)M_PI));  // plegado
+}
+
+void test_par_base_solo_inercia_en_reposo() {
+  const float tau = brazo_p11.parBase({0, 0}, {0, 0}, {2, 0});
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 2 * 0.33875, tau);
+}
+
+void test_pid_suma_prealimentacion() {
+  Pid pid;
+  pid.kp = 2;
+  pid.salida_max = 10;
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 1 + 3, pid.actualizar(0.5, 0, 0.002, 3));
+  TEST_ASSERT_EQUAL_FLOAT(10, pid.actualizar(0.5, 0, 0.002, 30));  // satura el total
+}
+
+void test_prealimentacion_por_modo() {
+  const Referencia r = {{0, 0}, {2, 0}, {5, 0}};  // q̇1 = 2 rad/s, q̈1 = 5 rad/s²
+  Prealimentacion ff = {0, 0.5, 0.1, 1.0, 20, 0.01};
+  TEST_ASSERT_EQUAL_FLOAT(0, ff.voltaje(brazo_p11, r));
+  ff.modo = 1;
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.5 * 2 + 0.1 * 5 + 1.0, ff.voltaje(brazo_p11, r));
+  ff.modo = 2;
+  const float esperado = 0.5 * 2 + 1.0 + 20 * (0.01 + 0.33875) * 5;
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, esperado, ff.voltaje(brazo_p11, r));
+}
+
+void test_sin_coulomb_en_reposo() {
+  const Referencia r = {{0, 0}, {0, 0}, {0, 0}};
+  const Prealimentacion ff = {1, 0.5, 0.1, 1.0, 0, 0};
+  TEST_ASSERT_EQUAL_FLOAT(0, ff.voltaje(brazo_p11, r));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_inercia_base_practica11);
+  RUN_TEST(test_par_base_solo_inercia_en_reposo);
+  RUN_TEST(test_pid_suma_prealimentacion);
+  RUN_TEST(test_prealimentacion_por_modo);
+  RUN_TEST(test_sin_coulomb_en_reposo);
   RUN_TEST(test_inversa_deshace_directa);
   RUN_TEST(test_inversa_fuera_de_alcance);
   RUN_TEST(test_velocidad_con_diferencias_finitas);

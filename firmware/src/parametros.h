@@ -25,6 +25,11 @@ struct Parametros {
   float f_defecto;             // rapidez de G1 si no se indica F [mm/min]
   float a_xy;                  // aceleración sobre la recta de G1 [mm/s²]
   float codo;                  // +1 o -1: rama de la cinemática inversa (signo de q2)
+  // Prealimentación de la base (ver dinamica.h).
+  float ff;                    // 0: solo PID, 1: modelo del motor, 2: dinámica inversa
+  float k_v, k_a, v_c;         // modelo identificado [V·s/rad], [V·s²/rad], [V]
+  float c_par;                 // voltios por N·m en la base [V/(N·m)]
+  float J_r;                   // inercia del rotor reflejada a la base [kg·m²]
 };
 
 extern Parametros par;

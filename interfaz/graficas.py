@@ -9,10 +9,10 @@ VENTANA_S = 10          # segundos visibles
 MUESTRAS = 50 * VENTANA_S
 
 # Una gráfica por fila: título y canales (campo de la telemetría, color).
-# Las referencias (campos *_ref) se dibujan punteadas.
+# Las referencias (*_ref) y la prealimentación (*_ff) se dibujan punteadas.
 GRAFICAS = [
     ('Base: q1 [°]', [('q1_ref', 'w'), ('q1', 'y')]),
-    ('Base: PWM [%]', [('pwm', 'c')]),
+    ('Base: PWM [%] (total y prealimentación)', [('pwm', 'c'), ('pwm_ff', 'w')]),
     ('Codo: q2 [°]', [('q2_ref', 'w'), ('q2', 'm')]),
     ('Codo: potenciómetro [mV]', [('pot_mV', 'g')]),
 ]
@@ -36,7 +36,7 @@ class Graficas(pg.GraphicsLayoutWidget):
             else:
                 grafica.setXLink(primera)
             for campo, color in canales:
-                estilo = Qt.DashLine if campo.endswith('_ref') else Qt.SolidLine
+                estilo = Qt.DashLine if campo.endswith(('_ref', '_ff')) else Qt.SolidLine
                 pluma = pg.mkPen(color, width=2, style=estilo)
                 self.curvas[campo] = grafica.plot(pen=pluma, name=campo)
                 self.datos[campo] = deque(maxlen=MUESTRAS)

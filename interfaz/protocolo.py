@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass
 class Mensaje:
-    tipo: str        # T, CAMPOS, ID, OK, ERROR, EVENTO, PAR o TEXTO
+    tipo: str        # T, CAMPOS, ID, OK, ERROR, EVENTO, PAR, D, FIN o TEXTO
     linea: str       # línea original
     datos: object = None
 
@@ -35,8 +35,16 @@ def interpretar(linea, campos):
         if campos and len(valores) == len(campos):
             return Mensaje('T', linea, dict(zip(campos, map(_valor, valores))))
         return Mensaje('TEXTO', linea)
+    if linea.startswith('D,'):           # muestra de un ensayo: D,t_ms,cuentas
+        try:
+            t, cuentas = linea[2:].split(',')
+            return Mensaje('D', linea, (int(t), int(cuentas)))
+        except ValueError:
+            return Mensaje('TEXTO', linea)
 
     clave, _, resto = linea.partition(' ')
+    if clave == 'FIN':                   # FIN EXP n
+        return Mensaje('FIN', linea, resto)
     if clave == 'CAMPOS':
         return Mensaje('CAMPOS', linea, resto.split(','))
     if clave in ('ID', 'OK', 'ERROR'):

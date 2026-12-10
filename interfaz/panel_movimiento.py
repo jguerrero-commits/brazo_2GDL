@@ -1,9 +1,10 @@
 """Trayectorias: movimiento articular (G0 A B), a un punto en XY (G0 o G1) y programas."""
 
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+                               QLabel, QPlainTextEdit, QPushButton, QVBoxLayout)
 
 from .modelo import rango_q2
+from .panel_base import PanelMando
 from .programa import Programa
 
 EJEMPLO = """\
@@ -27,7 +28,7 @@ def _caja(minimo, maximo, sufijo, decimales=1, valor=0.0):
     return caja
 
 
-class PanelMovimiento(QWidget):
+class PanelMovimiento(PanelMando):
     def __init__(self, enviar):
         super().__init__()
         self.enviar = enviar
@@ -71,7 +72,7 @@ class PanelMovimiento(QWidget):
         self.boton_ejecutar = QPushButton('Ejecutar')
         self.boton_detener = QPushButton('Detener')
         self.boton_ejecutar.clicked.connect(self._ejecutar)
-        self.boton_detener.clicked.connect(self.cancelar_programa)
+        self.boton_detener.clicked.connect(self.cancelar)
         self.estado_programa = QLabel('Sin ejecutar')
         self.estado_programa.setWordWrap(True)
         botones_programa = QHBoxLayout()
@@ -90,9 +91,6 @@ class PanelMovimiento(QWidget):
         self.habilitar(False, None)
 
     # --- Interfaz de panel de mando ---
-    def actualizar(self, estado):
-        pass
-
     def actualizar_parametros(self, p):
         if 'q1_min' in p and 'q1_max' in p:
             self.a.setRange(p['q1_min'], p['q1_max'])
@@ -106,17 +104,6 @@ class PanelMovimiento(QWidget):
             boton.setEnabled(libre)
         self.boton_detener.setEnabled(self.programa is not None)
 
-    def detener(self, avisar=True):
-        pass   # no hay órdenes que se repitan; el programa se cancela con PARO
-
-    # --- Entradas desde la ventana ---
-    def clic_en_vista(self, x, y):
-        self.x.setValue(x)
-        self.y.setValue(y)
-        indice = self.clic.currentIndex()
-        if indice and self.programa is None:
-            self._mover_xy(recta=indice == 2)
-
     def mensaje(self, mensaje):
         if self.programa and self.programa.recibir(mensaje):
             self._enviar_siguiente()
@@ -124,10 +111,18 @@ class PanelMovimiento(QWidget):
             self.estado_programa.setText('Detenido en la ' + self.programa.error)
             self.programa = None
 
-    def cancelar_programa(self):
+    def cancelar(self):
         if self.programa:
             self.estado_programa.setText(f'Cancelado en la línea {self.programa.indice + 1}')
         self.programa = None
+
+    # --- Clic en la vista del brazo ---
+    def clic_en_vista(self, x, y):
+        self.x.setValue(x)
+        self.y.setValue(y)
+        indice = self.clic.currentIndex()
+        if indice and self.programa is None:
+            self._mover_xy(recta=indice == 2)
 
     # --- Internas ---
     def _mover_xy(self, recta):

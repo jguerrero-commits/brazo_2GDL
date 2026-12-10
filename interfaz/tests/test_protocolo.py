@@ -34,6 +34,13 @@ def test_evento():
     assert m.datos == ('ATASCO', 'PWM alto sin movimiento')
 
 
+def test_datos_de_ensayo():
+    assert interpretar('D,24,-15', []).datos == (24, -15)
+    m = interpretar('FIN EXP 400', [])
+    assert m.tipo == 'FIN' and m.datos == 'EXP 400'
+    assert interpretar('D,roto', []).tipo == 'TEXTO'
+
+
 def test_parametro():
     m = interpretar('PAR q1_min -180 [-360, 360]', [])
     assert m.datos == ('q1_min', -180.0, -360.0, 360.0)

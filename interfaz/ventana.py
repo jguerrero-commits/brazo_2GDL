@@ -13,6 +13,7 @@ from .conexion import Conexion, puertos
 from .graficas import Graficas
 from .panel_calibracion import PanelCalibracion
 from .panel_control import PanelControl
+from .panel_identificacion import PanelIdentificacion
 from .panel_manual import PanelManual
 from .panel_movimiento import PanelMovimiento
 from .panel_parametros import PanelParametros
@@ -68,19 +69,21 @@ class Ventana(QMainWindow):
         barra.addWidget(self.boton_paro)
 
         # --- Paneles, consola y gráficas ---
-        # Los paneles de mando comparten la interfaz: actualizar(estado),
-        # actualizar_parametros(p), habilitar(listo, modo) y detener(avisar).
+        # Los paneles de mando comparten la interfaz de PanelMando (panel_base.py).
         self.manual = PanelManual(self.enviar)
         self.control = PanelControl(self.enviar)
         self.movimiento = PanelMovimiento(self.enviar)
         self.calibracion = PanelCalibracion(self.enviar)
-        self.mandos = [self.manual, self.control, self.movimiento, self.calibracion]
+        self.identificacion = PanelIdentificacion(self.enviar)
+        self.mandos = [self.manual, self.control, self.movimiento, self.calibracion,
+                       self.identificacion]
         self.ajustes = PanelParametros(self.enviar)
         self.paneles = QTabWidget()
         self.paneles.addTab(self.manual, 'Manual')
         self.paneles.addTab(self.control, 'Control')
         self.paneles.addTab(self.movimiento, 'Movimiento')
         self.paneles.addTab(self.calibracion, 'Calibración')
+        self.paneles.addTab(self.identificacion, 'Identificación')
         self.paneles.addTab(self.ajustes, 'Parámetros')
         self.paneles.currentChanged.connect(lambda _: self._soltar())
 
@@ -139,7 +142,10 @@ class Ventana(QMainWindow):
             self.vista.actualizar(muestra)
             self.registro.agregar(muestra)
             return
-        self.movimiento.mensaje(mensaje)
+        for panel in self.mandos:
+            panel.mensaje(mensaje)
+        if mensaje.tipo == 'D':      # datos de un ensayo: los usa el panel de identificación
+            return
         if mensaje.tipo == 'CAMPOS':
             self.campos = mensaje.datos
         elif mensaje.tipo == 'ID':
@@ -157,7 +163,7 @@ class Ventana(QMainWindow):
         self._mostrar(linea, mensaje.tipo)
 
     def paro(self):
-        self.movimiento.cancelar_programa()
+        self._cancelar()
         self._soltar(avisar=False)
         self.enviar('PARO')
 
@@ -165,6 +171,11 @@ class Ventana(QMainWindow):
         """Suelta los mandos que repiten órdenes (botones mantenidos)."""
         for panel in self.mandos:
             panel.detener(avisar)
+
+    def _cancelar(self):
+        """Abandona las secuencias en curso (programa, ensayos)."""
+        for panel in self.mandos:
+            panel.cancelar()
 
     # --- Conexión ---
     def _actualizar_puertos(self):
@@ -215,7 +226,7 @@ class Ventana(QMainWindow):
         self._mostrar(f'Puerto cerrado: {motivo}', 'EVENTO')
 
     def _conexion_perdida(self, motivo):
-        self.movimiento.cancelar_programa()
+        self._cancelar()
         self._soltar(avisar=False)
         self._desconectar(motivo)
 
@@ -259,7 +270,7 @@ class Ventana(QMainWindow):
         ruta, _ = QFileDialog.getSaveFileName(self, 'Grabar telemetría', 'telemetria.csv',
                                               'CSV (*.csv)')
         if ruta:
-            self.registro.iniciar(ruta, self.campos)
+            self.registro.iniciar(ruta, self.campos, self.parametros)
 
     def _mostrar(self, texto, tipo=None):
         color = COLORES.get(tipo)

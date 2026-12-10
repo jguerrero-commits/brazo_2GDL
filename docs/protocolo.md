@@ -46,6 +46,12 @@ límites de q1, alcance del servo y velocidad articular (cerca de una
 singularidad, una recta exige velocidades articulares muy grandes y se
 rechaza). `G1` exige que el codo ya esté en la rama del parámetro `codo`.
 
+### Identificación
+
+| Orden | Efecto | Respuesta |
+|---|---|---|
+| `EXP <pwm> [ms]` | ensayo de identificación (modo `ENSAYO`): escalón de PWM a la base desde el reposo, durante `ms` (1000 por defecto, máximo 2000), registrando el encoder a 500 Hz. Requiere el cero; se detiene antes si llega a un límite | `OK EXP`, y al terminar una línea `D,<t_ms>,<cuentas>` por muestra y `FIN EXP <n>` |
+
 ### Generales
 
 | Orden | Efecto | Respuesta |
@@ -69,7 +75,7 @@ recibir `PARO`.
 ## Telemetría
 
 ```
-T,ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,mov,modo
+T,ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,pwm_ff,servo_us,mov,modo
 ```
 
 `CAMPOS` devuelve los nombres en el mismo orden. Conviene leer las columnas
@@ -89,9 +95,10 @@ envía como `nan`.
 | `home` | 1 = pestaña de home detectada |
 | `cero` | 1 = el cero ya se fijó y los límites de la base están activos |
 | `pwm` | PWM aplicado a la base [%] |
+| `pwm_ff` | parte del PWM que viene de la prealimentación [%]; 0 fuera de `POSICION` |
 | `servo_us` | pulso aplicado al servo [µs]; 0 = sin pulsos |
 | `mov` | 1 = hay una trayectoria (`G0` o `G1`) en curso |
-| `modo` | `APAGADO`, `MANUAL`, `HOME`, `POSICION` o `FALLA` |
+| `modo` | `APAGADO`, `MANUAL`, `HOME`, `POSICION`, `ENSAYO` o `FALLA` |
 
 ## Eventos
 
@@ -139,6 +146,12 @@ hasta recibir `PARO`.
 | `f_defecto` | 1200 | mm/min | rapidez de `G1` si nunca se indicó `F` |
 | `a_xy` | 100 | mm/s² | aceleración sobre la recta de `G1` |
 | `codo` | 1 | ±1 | rama de la cinemática inversa: +1 con q2 ≥ 0, −1 con q2 ≤ 0 |
+| `ff` | 0 | 0, 1, 2 | prealimentación: 0 solo PID, 1 modelo del motor, 2 dinámica inversa (ajustable en movimiento) |
+| `k_v` | 0 | V·s/rad | modelo identificado: voltaje por velocidad |
+| `k_a` | 0 | V·s²/rad | modelo identificado: voltaje por aceleración |
+| `v_c` | 0 | V | modelo identificado: fricción de Coulomb |
+| `c_par` | 0 | V/(N·m) | voltios por N·m en la base, c = R/k_v (modo 2) |
+| `J_r` | 0 | kg·m² | inercia del rotor reflejada a la base (modo 2) |
 
 Los cambios con `PAR` o `CAL` se pierden al reiniciar si no se envía `GUARDAR`.
 
@@ -149,6 +162,16 @@ antihorario visto desde arriba, como en la cinemática, se invierten los dos.
 **PID.** Trabaja en unidades SI: el error está en radianes y la salida en
 voltios, que se convierten a PWM con `v_fuente`. La salida se limita a
 `v_fuente · pwm_max / 100`.
+
+**Prealimentación.** Se suma a la salida del PID antes de la saturación y se
+calcula con la referencia (q, q̇, q̈ deseados), no con la medición:
+
+- `ff 1`: v_ff = k_v·q̇ + k_a·q̈ + v_c·sign(q̇)
+- `ff 2`: v_ff = k_v·q̇ + v_c·sign(q̇) + c·[(J_r + M11)·q̈1 + M12·q̈2 − h·(2·q̇1·q̇2 + q̇2²)],
+  con M11, M12 y h del modelo de la práctica 10 (eslabones como barras
+  uniformes de masas `m1`, `m2` y longitudes `L1`, `L2`).
+
+Los valores se obtienen en la pestaña Identificación de la interfaz.
 
 ## Primera prueba en lazo cerrado
 
@@ -163,3 +186,8 @@ voltios, que se convierten a PWM con `v_fuente`. La salida se limita a
    `SERVO 1540`, medir, `CAL B <ángulo>`; `GUARDAR`. Después, `POS <q1> <q2>`.
 6. Revisar `L1` y `L2` y probar `G0 A.. B..`, luego `G0 X.. Y..` y `G1`
    dentro de la zona alcanzable que muestra la interfaz.
+7. Identificar el motor (pestaña Identificación, con R medida con un
+   multímetro), aplicar los valores y comparar `ff 0`, `ff 1` y `ff 2` con el
+   mismo movimiento: la pestaña Control muestra el error máximo y RMS de cada
+   uno. Para comparar con la simulación, grabar un CSV y usar
+   `simulacion/simular_base.m`.

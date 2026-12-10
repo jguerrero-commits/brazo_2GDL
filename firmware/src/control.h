@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-enum class Modo : uint8_t { APAGADO, MANUAL, HOME, POSICION, FALLA };
+enum class Modo : uint8_t { APAGADO, MANUAL, HOME, POSICION, ENSAYO, FALLA };
 enum class Evento : uint8_t {
   TIEMPO_MOTOR, TIEMPO_SERVO, LIMITE, ATASCO, ENCODER, HOME_OK, HOME_TIEMPO, SENTIDO,
   FIN_MOV, TRAYECTORIA
@@ -22,6 +22,7 @@ struct Estado {
   bool home;        // pestaña de home detectada
   bool cero;        // el cero ya se fijó: límites de la base activos
   float pwm;        // PWM aplicado a la base [%]
+  float pwm_ff;     // parte del PWM que viene de la prealimentación [%]
   int servo_us;     // pulso aplicado al servo [µs]; 0 = sin pulsos
   bool mov;         // hay una trayectoria (G0 o G1) en curso
   Modo modo;
@@ -43,6 +44,10 @@ const char* control_calibrar(char punto, float q2);  // punto 'A' o 'B'
 const char* control_mover_articular(float q1, float q2);  // G0 A B [°]
 // G0 X Y (interpolación articular) o G1 X Y F (recta): [mm], f [mm/min].
 const char* control_mover_xy(float x, float y, float f, bool recta);
+// Ensayo de identificación: escalón de PWM desde el reposo, registrado a 500 Hz.
+const char* control_ensayo(float pwm, uint32_t duracion_ms);
+// true una sola vez cuando el ensayo terminó; cuentas[k] corresponde a t = k·2 ms.
+bool control_ensayo_terminado(const int32_t*& cuentas, int& n);
 void control_paro();  // apaga todo, vuelve a manual y borra la falla
 
 const char* texto(Modo m);

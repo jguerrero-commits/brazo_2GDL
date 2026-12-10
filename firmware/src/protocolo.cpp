@@ -42,13 +42,24 @@ void responder(const char* orden, const char* error) {
 
 // Nombres de las columnas de la línea T, en el mismo orden que enviarEstado().
 const char* const CAMPOS =
-    "CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,servo_us,mov,modo";
+    "CAMPOS ms,cuentas,q1,q1_ref,w1,q2,q2_ref,pot_mV,home,cero,pwm,pwm_ff,servo_us,mov,modo";
 
 void enviarEstado() {
   const Estado e = control_estado();
-  Serial.printf("T,%lu,%ld,%.2f,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%.1f,%d,%d,%s\n",
+  Serial.printf("T,%lu,%ld,%.2f,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%.1f,%.1f,%d,%d,%s\n",
                 (unsigned long)e.ms, (long)e.cuentas, e.q1, e.q1_ref, e.w1, e.q2, e.q2_ref,
-                e.pot_mV, e.home, e.cero, e.pwm, e.servo_us, e.mov, texto(e.modo));
+                e.pot_mV, e.home, e.cero, e.pwm, e.pwm_ff, e.servo_us, e.mov, texto(e.modo));
+}
+
+// Al terminar un ensayo EXP: una línea D,t_ms,cuentas por muestra y FIN EXP n.
+void enviarEnsayo() {
+  const int32_t* cuentas;
+  int n;
+  if (!control_ensayo_terminado(cuentas, n)) return;
+  for (int k = 0; k < n; k++) {
+    Serial.printf("D,%lu,%ld\n", (unsigned long)(k * PERIODO_CONTROL_MS), (long)cuentas[k]);
+  }
+  Serial.printf("FIN EXP %d\n", n);
 }
 
 // --- Código G ---
@@ -122,6 +133,8 @@ bool ejecutar(const char* orden, const char* a1, const char* a2) {
     responder(orden, control_servo(n, ms));
   } else if (!strcmp(orden, "CERO") && !a1) {
     responder(orden, control_cero());
+  } else if (!strcmp(orden, "EXP") && aReal(a1, x) && aDuracion(a2, ENSAYO_MS, ms)) {
+    responder(orden, control_ensayo(x, ms));
   } else if (!strcmp(orden, "POS") && aReal(a1, x) && (!a2 || aReal(a2, y))) {
     responder(orden, control_posicion(x, y));  // sin q2, el codo no cambia
   } else if (!strcmp(orden, "CAL") && a1 && (!strcasecmp(a1, "A") || !strcasecmp(a1, "B")) &&
@@ -197,6 +210,7 @@ void protocolo_atender() {
 
   Evento e;
   while (control_evento(e)) Serial.printf("EVENTO %s\n", texto(e));
+  enviarEnsayo();
 
   static uint32_t ultimo = 0;
   const uint32_t ahora = millis();
