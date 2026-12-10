@@ -1,0 +1,2 @@
+# Compilar y cargar el firmware
+platformio==6.2.0
