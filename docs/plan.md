@@ -42,7 +42,7 @@ para comparar el error de seguimiento en clase.
 
 ## Fases
 
-Cada fase es un pull request.
+Cada fase es un commit.
 
 1. **Firmware base:** estructura, hardware, seguridad, protocolo y parámetros.
 2. **Interfaz en Python:** conexión USB, mando manual, estado y gráficas en vivo.

@@ -22,6 +22,7 @@ legado/     firmware e interfaz anteriores (protocolo BRAZO_MANUAL_V2), como ref
 
 - [docs/plan.md](docs/plan.md): arquitectura, estrategia de control y fases.
 - [docs/protocolo.md](docs/protocolo.md): órdenes, telemetría, eventos y parámetros.
+- [docs/pruebas.md](docs/pruebas.md): guía para probar todo en el brazo, paso a paso.
 
 ## Instalación
 

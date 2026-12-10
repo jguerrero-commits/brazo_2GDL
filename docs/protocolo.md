@@ -173,21 +173,6 @@ calcula con la referencia (q, q̇, q̈ deseados), no con la medición:
 
 Los valores se obtienen en la pestaña Identificación de la interfaz.
 
-## Primera prueba en lazo cerrado
+## Pruebas en el brazo
 
-1. Con `PWM 40 500`, comprobar que las cuentas crecen. Si no, corregir los
-   sentidos y `GUARDAR`.
-2. `G28`. Si la base gira alejándose de la pestaña, `PARO`, cambiar
-   `home_sentido` y repetir. Si no se mueve (`ATASCO`), subir `home_pwm`.
-3. `POS 10`: escalón pequeño. Si aparece `SENTIDO`, el signo está mal.
-4. Ajustar `kp` y `kd` observando la respuesta a escalones; agregar `ki` al
-   final para quitar el error en estado estacionario.
-5. Calibrar el codo: `SERVO 1460`, medir el ángulo, `CAL A <ángulo>`;
-   `SERVO 1540`, medir, `CAL B <ángulo>`; `GUARDAR`. Después, `POS <q1> <q2>`.
-6. Revisar `L1` y `L2` y probar `G0 A.. B..`, luego `G0 X.. Y..` y `G1`
-   dentro de la zona alcanzable que muestra la interfaz.
-7. Identificar el motor (pestaña Identificación, con R medida con un
-   multímetro), aplicar los valores y comparar `ff 0`, `ff 1` y `ff 2` con el
-   mismo movimiento: la pestaña Control muestra el error máximo y RMS de cada
-   uno. Para comparar con la simulación, grabar un CSV y usar
-   `simulacion/simular_base.m`.
+Ver [pruebas.md](pruebas.md).
